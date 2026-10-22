@@ -1,0 +1,69 @@
+{
+  "version": "1.0.0",
+  "thresholds": {
+    "subject": 0.55,
+    "vibe": 0.45
+  },
+  "axes": {
+    "subject": {
+      "person": [
+        "face-closeup",
+        "half-body",
+        "full-body",
+        "group",
+        "hand-gesture",
+        "body-part-other"
+      ],
+      "animal": [
+        "dog",
+        "cat",
+        "bird",
+        "farm",
+        "wild",
+        "aquatic",
+        "insect",
+        "animal-other"
+      ],
+      "object": [
+        "food-drink",
+        "vehicle",
+        "plant",
+        "clothing-accessory",
+        "electronics",
+        "household",
+        "toy-figure",
+        "sports-equipment",
+        "document-signage",
+        "object-other"
+      ],
+      "text": ["text-sign", "text-screenshot", "text-handwriting", "text-other"],
+      "scene": ["landscape", "indoor", "urban", "scene-other"],
+      "other": ["abstract", "artistic", "unclassified"],
+      "unsorted": ["unsorted"]
+    },
+    "vibe": [
+      "happy",
+      "laughing",
+      "sad",
+      "angry",
+      "shocked",
+      "confused",
+      "smug",
+      "cute",
+      "cool",
+      "chaotic",
+      "neutral"
+    ],
+    "intent": [
+      "reaction",
+      "greeting",
+      "agreement",
+      "refusal",
+      "celebration",
+      "teasing",
+      "love-affection",
+      "announcement",
+      "decoration"
+    ]
+  }
+}

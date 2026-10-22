@@ -1,0 +1,24 @@
+{
+  "name": "peelstick",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Peel: Instant sticker creation with automatic categorisation, native sharing, and a sticker-native social layer.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "dev:api": "npm run dev --workspace=apps/api",
+    "dev:mobile": "npm run start --workspace=apps/mobile",
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md}\""
+  },
+  "author": "Raj <prabhushankarmund@gmail.com> (https://github.com/Rajmund09)",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2"
+  }
+}

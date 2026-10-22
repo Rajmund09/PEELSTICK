@@ -1,0 +1,14 @@
+{
+  "name": "@peelstick/taxonomy",
+  "version": "0.1.0",
+  "description": "Single source of truth for Peel 3-axis taxonomy (Subject, Vibe, Intent)",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test dist/*.test.js"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}
