@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
   Text,
+  Image,
   StyleSheet,
   useColorScheme,
 } from 'react-native';
@@ -66,12 +67,20 @@ export const StickerTile: React.FC<StickerTileProps> = ({
         />
       </View>
 
-      {/* Center Subject Content */}
-      <View style={styles.content}>
-        <Text style={[styles.altPreview, { color: theme.press }]} numberOfLines={2}>
-          {sticker.altText}
-        </Text>
-      </View>
+      {/* Render Image or Alt Text Preview */}
+      {sticker.imageUri ? (
+        <Image
+          source={{ uri: sticker.imageUri }}
+          style={styles.imagePreview}
+          resizeMode="contain"
+        />
+      ) : (
+        <View style={styles.content}>
+          <Text style={[styles.altPreview, { color: theme.press }]} numberOfLines={2}>
+            {sticker.altText}
+          </Text>
+        </View>
+      )}
 
       {/* Subtype Badge */}
       {sticker.classification && (
@@ -109,6 +118,11 @@ const styles = StyleSheet.create({
   },
   quadrant: {
     flex: 1,
+  },
+  imagePreview: {
+    width: '82%',
+    height: '82%',
+    zIndex: 2,
   },
   content: {
     padding: spacing.xs,

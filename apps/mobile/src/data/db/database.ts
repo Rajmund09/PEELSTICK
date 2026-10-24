@@ -1,6 +1,7 @@
 /**
  * Peel Local Database Interface
- * SQLite storage abstraction for offline sticker library
+ * SQLite & localStorage storage abstraction for offline sticker library
+ * From docs/07-data-model-and-api.md
  */
 
 import { CREATE_TABLES_SQL } from './schema';
@@ -10,6 +11,7 @@ export interface LocalSticker {
   id: string;
   filePath: string;
   thumbPath: string;
+  imageUri?: string; // Base64 data URL or local file URI
   width: number;
   height: number;
   isAnimated: boolean;
@@ -35,23 +37,75 @@ export interface LocalPack {
   createdAt: string;
 }
 
-// In-memory fallback and simulation layer for Expo environments before native SQLite bindings initialize
+const STORAGE_STICKERS_KEY = 'peel_local_stickers_v1';
+const STORAGE_PACKS_KEY = 'peel_local_packs_v1';
+
 class LocalDatabaseStore {
   private stickers: Map<string, LocalSticker> = new Map();
   private packs: Map<string, LocalPack> = new Map();
-  private packItems: Map<string, string[]> = new Map(); // packId -> stickerIds
+  private packItems: Map<string, string[]> = new Map();
 
   constructor() {
-    this.seedDefaults();
+    this.loadFromStorage();
+  }
+
+  private getStorage(): any {
+    try {
+      if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+        return (globalThis as any).localStorage;
+      }
+    } catch {
+      // Ignore if localStorage unavailable
+    }
+    return null;
+  }
+
+  private loadFromStorage() {
+    const storage = this.getStorage();
+    if (storage) {
+      try {
+        const savedStickers = storage.getItem(STORAGE_STICKERS_KEY);
+        if (savedStickers) {
+          const list: LocalSticker[] = JSON.parse(savedStickers);
+          list.forEach(stk => this.stickers.set(stk.id, stk));
+        }
+
+        const savedPacks = storage.getItem(STORAGE_PACKS_KEY);
+        if (savedPacks) {
+          const packsList: LocalPack[] = JSON.parse(savedPacks);
+          packsList.forEach(p => this.packs.set(p.id, p));
+        }
+      } catch (e) {
+        console.warn('Failed to load local storage:', e);
+      }
+    }
+
+    if (this.stickers.size === 0) {
+      this.seedDefaults();
+    }
+  }
+
+  private syncToStorage() {
+    const storage = this.getStorage();
+    if (storage) {
+      try {
+        const stickersList = Array.from(this.stickers.values());
+        storage.setItem(STORAGE_STICKERS_KEY, JSON.stringify(stickersList));
+
+        const packsList = Array.from(this.packs.values());
+        storage.setItem(STORAGE_PACKS_KEY, JSON.stringify(packsList));
+      } catch (e) {
+        console.warn('Failed to sync to local storage:', e);
+      }
+    }
   }
 
   private seedDefaults() {
-    // Initial sample stickers to test 60fps grid rendering and 3-axis filters
     const samples: LocalSticker[] = [
       {
         id: 'stk_01',
-        filePath: 'mock://stickers/golden_retriever.webp',
-        thumbPath: 'mock://thumbs/golden_retriever.webp',
+        filePath: 'stickers/golden_retriever.webp',
+        thumbPath: 'thumbs/golden_retriever.webp',
         width: 512,
         height: 512,
         isAnimated: false,
@@ -70,8 +124,8 @@ class LocalDatabaseStore {
       },
       {
         id: 'stk_02',
-        filePath: 'mock://stickers/laughing_face.webp',
-        thumbPath: 'mock://thumbs/laughing_face.webp',
+        filePath: 'stickers/laughing_face.webp',
+        thumbPath: 'thumbs/laughing_face.webp',
         width: 512,
         height: 512,
         isAnimated: false,
@@ -90,8 +144,8 @@ class LocalDatabaseStore {
       },
       {
         id: 'stk_03',
-        filePath: 'mock://stickers/coffee_cup.webp',
-        thumbPath: 'mock://thumbs/coffee_cup.webp',
+        filePath: 'stickers/coffee_cup.webp',
+        thumbPath: 'thumbs/coffee_cup.webp',
         width: 512,
         height: 512,
         isAnimated: false,
@@ -110,8 +164,8 @@ class LocalDatabaseStore {
       },
       {
         id: 'stk_04',
-        filePath: 'mock://stickers/chaotic_cat.webp',
-        thumbPath: 'mock://thumbs/chaotic_cat.webp',
+        filePath: 'stickers/chaotic_cat.webp',
+        thumbPath: 'thumbs/chaotic_cat.webp',
         width: 512,
         height: 512,
         isAnimated: false,
@@ -133,6 +187,7 @@ class LocalDatabaseStore {
     for (const item of samples) {
       this.stickers.set(item.id, item);
     }
+    this.syncToStorage();
   }
 
   public async getAllStickers(filterClass?: string, filterVibe?: string): Promise<LocalSticker[]> {
@@ -151,10 +206,12 @@ class LocalDatabaseStore {
 
   public async saveSticker(sticker: LocalSticker): Promise<void> {
     this.stickers.set(sticker.id, sticker);
+    this.syncToStorage();
   }
 
   public async deleteSticker(id: string): Promise<void> {
     this.stickers.delete(id);
+    this.syncToStorage();
   }
 
   public async getStickerCount(): Promise<number> {
@@ -172,6 +229,7 @@ class LocalDatabaseStore {
     };
     this.packs.set(pack.id, pack);
     this.packItems.set(pack.id, []);
+    this.syncToStorage();
     return pack;
   }
 
@@ -192,6 +250,7 @@ class LocalDatabaseStore {
       items.push(stickerId);
       this.packItems.set(packId, items);
       pack.itemCount = items.length;
+      this.syncToStorage();
       return true;
     }
     return false;

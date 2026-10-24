@@ -26,10 +26,14 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<'library' | 'wall'>('library');
   const [captureVisible, setCaptureVisible] = useState<boolean>(false);
+  const [activeImageUri, setActiveImageUri] = useState<string | null>(null);
   const [activeSource, setActiveSource] = useState<'camera' | 'gallery' | 'screenshot' | 'paste' | null>(null);
+  const [refreshCounter, setRefreshCounter] = useState<number>(0);
 
-  const handleSourceSelect = (src: 'camera' | 'gallery' | 'screenshot' | 'paste') => {
+  const handleSelectImage = (uri: string, src: 'camera' | 'gallery' | 'screenshot' | 'paste') => {
+    setActiveImageUri(uri);
     setActiveSource(src);
+    setCaptureVisible(false);
   };
 
   return (
@@ -60,7 +64,10 @@ export default function App() {
       {/* Primary Tab View Body */}
       <View style={styles.contentBody}>
         {activeTab === 'library' ? (
-          <LibraryScreen onOpenCapture={() => setCaptureVisible(true)} />
+          <LibraryScreen
+            onOpenCapture={() => setCaptureVisible(true)}
+            refreshTrigger={refreshCounter}
+          />
         ) : (
           <View style={styles.wallContainer}>
             {/* Weekly Drop Banner (Lock-lite Preview) */}
@@ -188,21 +195,32 @@ export default function App() {
       <CaptureSheet
         visible={captureVisible}
         onClose={() => setCaptureVisible(false)}
-        onSelectSource={handleSourceSelect}
+        onSelectImage={handleSelectImage}
       />
 
       {/* Cutout Studio Screen Modal */}
       <Modal
-        visible={activeSource !== null}
+        visible={activeSource !== null && activeImageUri !== null}
         animationType="slide"
         presentationStyle="fullScreen"
-        onRequestClose={() => setActiveSource(null)}
+        onRequestClose={() => {
+          setActiveSource(null);
+          setActiveImageUri(null);
+        }}
       >
-        {activeSource && (
+        {activeSource && activeImageUri && (
           <CutoutScreen
+            imageUri={activeImageUri}
             sourceType={activeSource}
-            onDone={() => setActiveSource(null)}
-            onCancel={() => setActiveSource(null)}
+            onDone={() => {
+              setActiveSource(null);
+              setActiveImageUri(null);
+              setRefreshCounter(prev => prev + 1);
+            }}
+            onCancel={() => {
+              setActiveSource(null);
+              setActiveImageUri(null);
+            }}
           />
         )}
       </Modal>

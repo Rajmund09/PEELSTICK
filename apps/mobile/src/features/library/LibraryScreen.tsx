@@ -33,9 +33,10 @@ const CATEGORIES = [
 
 export interface LibraryScreenProps {
   onOpenCapture: () => void;
+  refreshTrigger?: number;
 }
 
-export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenCapture }) => {
+export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenCapture, refreshTrigger }) => {
   const scheme = useColorScheme();
   const theme = scheme === 'dark' ? colors.dark : colors.light;
   const { width } = useWindowDimensions();
@@ -58,7 +59,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenCapture }) =
 
   useEffect(() => {
     loadStickers();
-  }, [selectedCategory, selectedVibe]);
+  }, [selectedCategory, selectedVibe, refreshTrigger]);
 
   const handleShare = (targetApp: string) => {
     Alert.alert('Shared', `Sent sticker to ${targetApp}!`);
