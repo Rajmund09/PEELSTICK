@@ -2,3 +2,5 @@ export * from './PrimaryButton';
 export * from './FilterChip';
 export * from './StickerPreview';
 export * from './StickerTile';
+export * from './Icon';
+export * from './Toast';
