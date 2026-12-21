@@ -1,85 +1,71 @@
 /**
- * Peel Design System - Color Palette & Surface System
- * Physical vinyl & silicone backing liner metaphor with Apple-grade contrast and tonal depth.
+ * Peel Design System - Color Palette (Matrix Obsidian + Duolingo Vibrant Pop)
  */
-
 export const colors = {
   light: {
-    // Core Surfaces
-    liner: '#F2F3F0', // Crisp silicone backing paper
-    linerAlt: '#E8EAE5', // Recessed rail / input well
-    surface: '#FFFFFF', // Elevated vinyl card
-    surfaceElevated: '#FFFFFF', // Sheet & popover surface
-    surfaceGlass: 'rgba(255, 255, 255, 0.78)', // Frosted header / tab bar
-    linerDeep: '#DFE2DC', // Hairline dividers & inactive tracks
-    borderSubtle: 'rgba(22, 35, 46, 0.08)',
-    borderStrong: 'rgba(22, 35, 46, 0.16)',
+    liner: '#F4F6F4',
+    linerAlt: '#E7ECE8',
+    surface: '#FFFFFF',
+    surfaceElevated: '#FFFFFF',
+    surfaceGlass: 'rgba(255, 255, 255, 0.86)',
+    linerDeep: '#D8DFDA',
+    borderSubtle: 'rgba(12, 24, 18, 0.08)',
+    borderStrong: 'rgba(12, 24, 18, 0.16)',
 
-    // Typography Ink
-    press: '#121C24', // Primary deep press blue-black ink
-    inkSecondary: '#4A5660', // High-contrast secondary copy
-    inkTertiary: '#7B8790', // Subtle metadata / captions
+    press: '#0E1914',
+    inkSecondary: '#44554C',
+    inkTertiary: '#73857B',
 
-    // Signature Peel Accents
-    magenta: '#EC008C', // Process magenta primary CTA
-    magentaSoft: 'rgba(236, 0, 140, 0.10)',
-    cyan: '#009EE0', // Die-line cyan selection / cut path
-    cyanSoft: 'rgba(0, 158, 224, 0.11)',
-    yellow: '#FFD200', // Weekly Drop / rank #1 badge
-    yellowSoft: 'rgba(255, 210, 0, 0.22)',
-    yellowInk: '#1A1600',
+    magenta: '#FF2E97',
+    magentaSoft: 'rgba(255, 46, 151, 0.12)',
+    cyan: '#00A8E8',
+    cyanSoft: 'rgba(0, 168, 232, 0.12)',
+    yellow: '#FFD000',
+    yellowSoft: 'rgba(255, 208, 0, 0.22)',
+    yellowInk: '#1A1400',
 
-    // Semantic
-    success: '#178A5B',
-    successSoft: 'rgba(23, 138, 91, 0.12)',
-    danger: '#D92D20',
-    dangerSoft: 'rgba(217, 45, 32, 0.10)',
+    success: '#00B86B',
+    successSoft: 'rgba(0, 184, 107, 0.14)',
+    danger: '#FF4B4B',
+    dangerSoft: 'rgba(255, 75, 75, 0.12)',
 
-    // Checkerboard
-    checkerA: '#ECEEE9',
-    checkerB: '#F7F8F6',
+    checkerA: '#E8EDE9',
+    checkerB: '#F7FAF7',
 
-    // Overlays
-    overlay: 'rgba(18, 28, 36, 0.42)',
-    shadowColor: '#0E171E',
+    overlay: 'rgba(7, 15, 11, 0.50)',
+    shadowColor: '#07120D',
   },
   dark: {
-    // Core Surfaces
-    liner: '#0F1110', // Deep dark-room mat
-    linerAlt: '#171A18', // Recessed well
-    surface: '#1A1D1B', // Card surface
-    surfaceElevated: '#222624', // Sheet & popover
-    surfaceGlass: 'rgba(22, 25, 23, 0.80)', // Frosted bar
-    linerDeep: '#2B302D', // Hairlines
-    borderSubtle: 'rgba(237, 239, 234, 0.09)',
-    borderStrong: 'rgba(237, 239, 234, 0.18)',
+    liner: '#0A0F0D', // Deep Matrix obsidian
+    linerAlt: '#111815', // Recessed dark well
+    surface: '#151E1A', // Tactile card face
+    surfaceElevated: '#1A2520', // Elevated sheet / modal
+    surfaceGlass: 'rgba(10, 15, 13, 0.88)',
+    linerDeep: '#24332C',
+    borderSubtle: 'rgba(0, 217, 126, 0.14)',
+    borderStrong: 'rgba(0, 217, 126, 0.28)',
 
-    // Typography Ink
-    press: '#F2F4F0', // Crisp off-white ink
-    inkSecondary: '#A8B1AB',
-    inkTertiary: '#737D77',
+    press: '#F0F7F3',
+    inkSecondary: '#9AB2A6',
+    inkTertiary: '#637A6E',
 
-    // Signature Peel Accents
-    magenta: '#FF3FA4', // Contrast-boosted magenta
-    magentaSoft: 'rgba(255, 63, 164, 0.16)',
-    cyan: '#29B6F6', // Bright die-line cyan
-    cyanSoft: 'rgba(41, 182, 246, 0.15)',
-    yellow: '#FFD200',
-    yellowSoft: 'rgba(255, 210, 0, 0.18)',
-    yellowInk: '#161300',
+    magenta: '#FF2E97',
+    magentaSoft: 'rgba(255, 46, 151, 0.18)',
+    cyan: '#00D97E', // Matrix neon emerald!
+    cyanSoft: 'rgba(0, 217, 126, 0.16)',
+    yellow: '#FFD000',
+    yellowSoft: 'rgba(255, 208, 0, 0.18)',
+    yellowInk: '#1A1400',
 
-    // Semantic
-    success: '#34D399',
-    successSoft: 'rgba(52, 211, 153, 0.15)',
-    danger: '#F97066',
-    dangerSoft: 'rgba(249, 112, 102, 0.15)',
+    success: '#00E676',
+    successSoft: 'rgba(0, 230, 118, 0.16)',
+    danger: '#FF5252',
+    dangerSoft: 'rgba(255, 82, 82, 0.16)',
 
-    // Checkerboard
-    checkerA: '#1F2321',
-    checkerB: '#181B19',
+    checkerA: '#16201B',
+    checkerB: '#0F1613',
 
-    // Overlays
-    overlay: 'rgba(0, 0, 0, 0.65)',
+    overlay: 'rgba(0, 0, 0, 0.72)',
     shadowColor: '#000000',
   },
 } as const;
