@@ -1,197 +1,257 @@
 /**
  * CaptureSheet - Source Selection Sheet
- * Integrated with expo-image-picker for native camera and gallery capture
- * From docs/04-information-architecture.md & docs/03-feature-spec.md
+ * Supports Drag-and-Drop (Web), Paste from Clipboard, Camera, Gallery, and instant local samples.
  */
-
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Modal,
-  TouchableOpacity,
-  Alert,
-  useColorScheme,
+  Pressable,
+  Image,
+  Platform,
 } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
-import { colors, typography, spacing, radii } from '../../design-system/tokens';
+import {
+  useTheme,
+  typography,
+  spacing,
+  radii,
+  shadows,
+} from '../../design-system/tokens';
+import { Icon } from '../../design-system/components';
+import { pickImageFromGallery, captureImageFromCamera } from '../../lib/imagePicker';
+import { STICKER_ART } from '../../data/seedStickers';
 
 export interface CaptureSheetProps {
   visible: boolean;
   onClose: () => void;
-  onSelectImage: (uri: string, source: 'camera' | 'gallery' | 'screenshot' | 'paste') => void;
+  onSelectImage: (
+    uri: string,
+    source: 'camera' | 'gallery' | 'screenshot' | 'paste',
+  ) => void;
+  onToast?: (text: string, tone?: 'default' | 'success' | 'danger') => void;
 }
+
+const SAMPLES = [
+  { label: 'Happy Dog', uri: STICKER_ART.goldenDog, source: 'screenshot' as const },
+  { label: 'Chaotic Cat', uri: STICKER_ART.chaoticCat, source: 'screenshot' as const },
+  { label: 'Espresso Fuel', uri: STICKER_ART.coffee, source: 'paste' as const },
+  { label: 'REAL. Stamp', uri: STICKER_ART.noCapText, source: 'paste' as const },
+];
 
 export const CaptureSheet: React.FC<CaptureSheetProps> = ({
   visible,
   onClose,
   onSelectImage,
+  onToast,
 }) => {
-  const scheme = useColorScheme();
-  const theme = scheme === 'dark' ? colors.dark : colors.light;
+  const { theme } = useTheme();
+  const [dragging, setDragging] = useState(false);
 
   const handlePickGallery = async () => {
     try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.9,
-      });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
+      const uri = await pickImageFromGallery();
+      if (uri) {
         onClose();
-        onSelectImage(result.assets[0]!.uri, 'gallery');
+        onSelectImage(uri, 'gallery');
       }
     } catch (e) {
       console.warn('Image picker error:', e);
-      Alert.alert('Selection cancelled', 'Using sample subject for demonstration.');
-      onClose();
-      onSelectImage('https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=600&auto=format&fit=crop&q=80', 'gallery');
     }
   };
 
   const handleLaunchCamera = async () => {
     try {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Camera Permission', 'Camera permission is required. Launching gallery instead.');
-        handlePickGallery();
+      const uri = await captureImageFromCamera();
+      if (uri) {
+        onClose();
+        onSelectImage(uri, 'camera');
         return;
       }
-
-      const result = await ImagePicker.launchCameraAsync({
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.9,
-      });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        onClose();
-        onSelectImage(result.assets[0]!.uri, 'camera');
-      }
-    } catch (e) {
-      console.warn('Camera error:', e);
-      // Fallback to gallery
+      handlePickGallery();
+    } catch {
       handlePickGallery();
     }
   };
 
-  const handleSampleSelect = (sampleUri: string, type: 'screenshot' | 'paste') => {
-    onClose();
-    onSelectImage(sampleUri, type);
+  const handlePasteClipboard = async () => {
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.read) {
+      try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imageType = item.types.find(t => t.startsWith('image/'));
+          if (imageType) {
+            const blob = await item.getType(imageType);
+            const reader = new FileReader();
+            reader.onload = e => {
+              const dataUrl = e.target?.result as string;
+              if (dataUrl) {
+                onClose();
+                onSelectImage(dataUrl, 'paste');
+              }
+            };
+            reader.readAsDataURL(blob);
+            return;
+          }
+        }
+        onToast?.('No image found on clipboard — copy an image first.', 'default');
+      } catch {
+        onToast?.('Clipboard access blocked — choose a file or drag & drop.', 'default');
+      }
+    } else {
+      onToast?.('Copy an image and try again, or choose from gallery.', 'default');
+    }
   };
 
+  const handleDropFile = (file: File) => {
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+      const dataUrl = e.target?.result as string;
+      if (dataUrl) {
+        setDragging(false);
+        onClose();
+        onSelectImage(dataUrl, 'gallery');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const webDropProps: any =
+    Platform.OS === 'web'
+      ? {
+          onDragOver: (e: any) => {
+            e.preventDefault();
+            setDragging(true);
+          },
+          onDragLeave: () => setDragging(false),
+          onDrop: (e: any) => {
+            e.preventDefault();
+            setDragging(false);
+            const file = e.dataTransfer?.files?.[0];
+            if (file) handleDropFile(file);
+          },
+        }
+      : {};
+
   return (
-    <Modal
-      visible={visible}
-      transparent={true}
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <TouchableOpacity
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable
         style={[styles.overlay, { backgroundColor: theme.overlay }]}
-        activeOpacity={1}
         onPress={onClose}
       >
-        <View
-          style={[styles.container, { backgroundColor: theme.surface }]}
-          onStartShouldSetResponder={() => true}
+        <Pressable
+          style={[
+            styles.card,
+            shadows.lg,
+            { backgroundColor: theme.surfaceElevated, borderColor: theme.borderSubtle },
+          ]}
+          onPress={e => e.stopPropagation()}
         >
-          <View style={[styles.handle, { backgroundColor: theme.linerDeep }]} />
-          <Text style={[styles.title, { color: theme.press }]}>Peel a Sticker</Text>
-          <Text style={[styles.subtitle, { color: theme.press }]}>
-            All cut-out segmentation runs on your phone. Nothing is uploaded.
-          </Text>
-
-          <View style={styles.list}>
-            {/* 1. Camera */}
-            <TouchableOpacity
-              style={[styles.option, { borderColor: theme.linerDeep, backgroundColor: theme.liner }]}
-              activeOpacity={0.7}
-              onPress={handleLaunchCamera}
+          <View style={styles.header}>
+            <View>
+              <Text style={[styles.title, { color: theme.press }]}>Peel a Sticker</Text>
+              <Text style={[styles.subtitle, { color: theme.inkSecondary }]}>
+                Runs on-device. Nothing leaves your browser or phone.
+              </Text>
+            </View>
+            <Pressable
+              onPress={onClose}
+              style={[styles.closeBtn, { backgroundColor: theme.linerAlt }]}
             >
-              <View style={styles.optionContent}>
-                <Text style={[styles.optionTitle, { color: theme.press }]}>Point Camera</Text>
-                <Text style={[styles.optionSubtitle, { color: theme.press }]}>
-                  Capture live subject directly
-                </Text>
-              </View>
-              <View style={[styles.arrowContainer, { borderColor: theme.linerDeep }]}>
-                <Text style={{ color: theme.press, fontSize: 16 }}>→</Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* 2. Choose Photo from Library */}
-            <TouchableOpacity
-              style={[styles.option, { borderColor: theme.magenta, backgroundColor: theme.liner }]}
-              activeOpacity={0.7}
-              onPress={handlePickGallery}
-            >
-              <View style={styles.optionContent}>
-                <Text style={[styles.optionTitle, { color: theme.magenta, fontWeight: '700' }]}>
-                  Choose Photo (Any File)
-                </Text>
-                <Text style={[styles.optionSubtitle, { color: theme.press }]}>
-                  Pick any image from your computer or gallery
-                </Text>
-              </View>
-              <View style={[styles.arrowContainer, { borderColor: theme.magenta, backgroundColor: theme.magenta }]}>
-                <Text style={{ color: '#FFFFFF', fontSize: 16 }}>↑</Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* 3. Demo Dog Sample */}
-            <TouchableOpacity
-              style={[styles.option, { borderColor: theme.linerDeep, backgroundColor: theme.liner }]}
-              activeOpacity={0.7}
-              onPress={() =>
-                handleSampleSelect(
-                  'https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=600&auto=format&fit=crop&q=80',
-                  'screenshot',
-                )
-              }
-            >
-              <View style={styles.optionContent}>
-                <Text style={[styles.optionTitle, { color: theme.press }]}>
-                  Sample: Playful Puppy
-                </Text>
-                <Text style={[styles.optionSubtitle, { color: theme.press }]}>
-                  Try instant cut-out with fur edge test
-                </Text>
-              </View>
-              <View style={[styles.arrowContainer, { borderColor: theme.linerDeep }]}>
-                <Text style={{ color: theme.press, fontSize: 16 }}>★</Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* 4. Demo Meme / Person Sample */}
-            <TouchableOpacity
-              style={[styles.option, { borderColor: theme.linerDeep, backgroundColor: theme.liner }]}
-              activeOpacity={0.7}
-              onPress={() =>
-                handleSampleSelect(
-                  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&auto=format&fit=crop&q=80',
-                  'paste',
-                )
-              }
-            >
-              <View style={styles.optionContent}>
-                <Text style={[styles.optionTitle, { color: theme.press }]}>
-                  Sample: Portrait / Reaction
-                </Text>
-                <Text style={[styles.optionSubtitle, { color: theme.press }]}>
-                  Try face and hair boundary refinement
-                </Text>
-              </View>
-              <View style={[styles.arrowContainer, { borderColor: theme.linerDeep }]}>
-                <Text style={{ color: theme.press, fontSize: 16 }}>★</Text>
-              </View>
-            </TouchableOpacity>
+              <Icon name="close" size={16} color={theme.press} />
+            </Pressable>
           </View>
-        </View>
-      </TouchableOpacity>
+
+          {/* Drag & Drop / Upload Hero Zone */}
+          <Pressable
+            onPress={handlePickGallery}
+            {...webDropProps}
+            style={[
+              styles.dropZone,
+              {
+                backgroundColor: dragging ? theme.cyanSoft : theme.linerAlt,
+                borderColor: dragging ? theme.cyan : theme.borderStrong,
+              },
+            ]}
+          >
+            <View style={[styles.uploadCircle, { backgroundColor: theme.magentaSoft }]}>
+              <Icon name="upload" size={22} color={theme.magenta} strokeWidth={2.2} />
+            </View>
+            <Text style={[styles.dropTitle, { color: theme.press }]}>
+              {dragging ? 'Drop image to peel!' : 'Choose or drop an image'}
+            </Text>
+            <Text style={[styles.dropSub, { color: theme.inkTertiary }]}>
+              PNG, JPG, WebP, or HEIC · Instant transparent cut-out
+            </Text>
+          </Pressable>
+
+          {/* Quick Source Pills */}
+          <View style={styles.quickRow}>
+            <Pressable
+              onPress={handleLaunchCamera}
+              style={({ hovered }: any) => [
+                styles.quickBtn,
+                {
+                  backgroundColor: hovered ? theme.linerAlt : theme.surface,
+                  borderColor: theme.borderSubtle,
+                },
+              ]}
+            >
+              <Icon name="camera" size={17} color={theme.press} />
+              <Text style={[styles.quickBtnText, { color: theme.press }]}>Camera</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={handlePasteClipboard}
+              style={({ hovered }: any) => [
+                styles.quickBtn,
+                {
+                  backgroundColor: hovered ? theme.linerAlt : theme.surface,
+                  borderColor: theme.borderSubtle,
+                },
+              ]}
+            >
+              <Icon name="clipboard" size={17} color={theme.cyan} />
+              <Text style={[styles.quickBtnText, { color: theme.press }]}>Paste Clipboard</Text>
+            </Pressable>
+          </View>
+
+          {/* Instant Samples */}
+          <Text style={[styles.samplesLabel, { color: theme.inkTertiary }]}>
+            OR TRY AN INSTANT SAMPLE
+          </Text>
+          <View style={styles.samplesGrid}>
+            {SAMPLES.map(s => (
+              <Pressable
+                key={s.label}
+                onPress={() => {
+                  onClose();
+                  onSelectImage(s.uri, s.source);
+                }}
+                style={({ hovered, pressed }: any) => [
+                  styles.sampleTile,
+                  {
+                    backgroundColor: theme.linerAlt,
+                    borderColor: hovered ? theme.cyan : theme.borderSubtle,
+                    transform: [{ scale: pressed ? 0.96 : 1 }],
+                  },
+                ]}
+              >
+                <Image
+                  source={{ uri: s.uri }}
+                  style={{ width: 52, height: 52 }}
+                  resizeMode="contain"
+                />
+                <Text style={[styles.sampleName, { color: theme.press }]} numberOfLines={1}>
+                  {s.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 };
@@ -199,60 +259,109 @@ export const CaptureSheet: React.FC<CaptureSheetProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    justifyContent: 'flex-end',
-  },
-  container: {
-    borderTopLeftRadius: radii.xl,
-    borderTopRightRadius: radii.xl,
+    justifyContent: 'center',
+    alignItems: 'center',
     padding: spacing.m,
-    paddingBottom: spacing.xxxl,
   },
-  handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: 'center',
+  card: {
+    width: '100%',
+    maxWidth: 460,
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    padding: spacing.l,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
     marginBottom: spacing.m,
+    gap: 12,
   },
   title: {
     ...typography.scale.displayM,
-    marginBottom: spacing.xxs,
+    fontSize: 22,
   },
   subtitle: {
     ...typography.scale.bodyS,
-    opacity: 0.7,
-    marginBottom: spacing.l,
-  },
-  list: {
-    gap: spacing.s,
-  },
-  option: {
-    padding: spacing.m,
-    borderRadius: radii.l,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  optionContent: {
-    flex: 1,
-  },
-  optionTitle: {
-    ...typography.scale.body,
-    fontWeight: '600',
-  },
-  optionSubtitle: {
-    ...typography.scale.micro,
-    opacity: 0.7,
     marginTop: 2,
   },
-  arrowContainer: {
+  closeBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: spacing.m,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  dropZone: {
+    borderRadius: radii.l,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    paddingVertical: spacing.l,
+    paddingHorizontal: spacing.m,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.s,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer', transition: 'all 140ms ease' } : {}),
+  } as any,
+  uploadCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.s,
+  },
+  dropTitle: {
+    ...typography.scale.label,
+    fontSize: 15,
+  },
+  dropSub: {
+    fontSize: 12,
+    marginTop: 3,
+    textAlign: 'center',
+  },
+  quickRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginBottom: spacing.l,
+  },
+  quickBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: radii.m,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  quickBtnText: {
+    ...typography.scale.label,
+  },
+  samplesLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+    marginBottom: spacing.xs,
+  },
+  samplesGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  sampleTile: {
+    flex: 1,
+    borderRadius: radii.m,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    gap: 6,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  sampleName: {
+    fontSize: 10.5,
+    fontWeight: '600',
   },
 });
