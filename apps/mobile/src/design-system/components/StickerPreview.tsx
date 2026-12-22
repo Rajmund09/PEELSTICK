@@ -1,12 +1,11 @@
 /**
  * StickerPreview - Design System Component
- * Physical vinyl sticker with checkerboard backdrop, cyan die-line, and gloss finish
- * From docs/05-ui-ux-design-system.md
+ * Physical vinyl sticker preview with checkerboard backdrop, cyan die-line, and gloss finish.
  */
-
 import React from 'react';
-import { View, StyleSheet, ViewStyle, useColorScheme, Text } from 'react-native';
-import { colors, radii, spacing, typography } from '../tokens';
+import { View, StyleSheet, ViewStyle, Text } from 'react-native';
+import { useTheme, radii, spacing, typography } from '../tokens';
+import { CheckerboardBackground } from './StickerTile';
 
 export interface StickerPreviewProps {
   size?: number;
@@ -25,8 +24,7 @@ export const StickerPreview: React.FC<StickerPreviewProps> = ({
   style,
   children,
 }) => {
-  const scheme = useColorScheme();
-  const theme = scheme === 'dark' ? colors.dark : colors.light;
+  const { theme } = useTheme();
 
   return (
     <View
@@ -35,7 +33,8 @@ export const StickerPreview: React.FC<StickerPreviewProps> = ({
         {
           width: size,
           height: size,
-          backgroundColor: theme.linerDeep,
+          backgroundColor: theme.surface,
+          borderColor: theme.borderSubtle,
         },
         style,
       ]}
@@ -43,33 +42,8 @@ export const StickerPreview: React.FC<StickerPreviewProps> = ({
       accessibilityRole="image"
       accessibilityLabel={altText || 'Sticker preview'}
     >
-      {/* Checkerboard Pattern Grid */}
-      <View style={styles.checkerboard}>
-        {[0, 1, 2, 3].map(row => (
-          <View key={row} style={styles.checkerRow}>
-            {[0, 1, 2, 3].map(col => (
-              <View
-                key={col}
-                style={[
-                  styles.checkerCell,
-                  {
-                    backgroundColor:
-                      (row + col) % 2 === 0
-                        ? scheme === 'dark'
-                          ? '#232725'
-                          : '#E3E6E1'
-                        : scheme === 'dark'
-                          ? '#1A1D1B'
-                          : '#F2F4F0',
-                  },
-                ]}
-              />
-            ))}
-          </View>
-        ))}
-      </View>
+      <CheckerboardBackground cellSize={14} />
 
-      {/* Die-line Cut Boundary */}
       <View
         style={[
           styles.dieLineFrame,
@@ -83,14 +57,13 @@ export const StickerPreview: React.FC<StickerPreviewProps> = ({
           children
         ) : (
           <View style={styles.placeholderContainer}>
-            <Text style={[styles.placeholderText, { color: theme.press }]}>
+            <Text style={[styles.placeholderText, { color: theme.inkSecondary }]}>
               {altText || '512×512 WebP'}
             </Text>
           </View>
         )}
       </View>
 
-      {/* Subtle 8% Vinyl Gloss Diagonal Sweep */}
       <View style={styles.glossOverlay} pointerEvents="none" />
     </View>
   );
@@ -99,20 +72,11 @@ export const StickerPreview: React.FC<StickerPreviewProps> = ({
 const styles = StyleSheet.create({
   container: {
     borderRadius: radii.l,
+    borderWidth: 1,
     overflow: 'hidden',
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  checkerboard: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  checkerRow: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  checkerCell: {
-    flex: 1,
   },
   dieLineFrame: {
     width: '88%',
@@ -129,11 +93,11 @@ const styles = StyleSheet.create({
   },
   placeholderText: {
     ...typography.scale.label,
-    opacity: 0.6,
+    opacity: 0.7,
   },
   glossOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
     transform: [{ rotate: '45deg' }, { scale: 1.8 }],
     zIndex: 3,
   },
