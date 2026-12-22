@@ -1,668 +1,1337 @@
 /**
  * CutoutScreen - Interactive Refine & Style Studio
- * Canvas-based background removal, Keep/Remove brushes, border styles, captioning
- * Matches specifications in docs/03-feature-spec.md & docs/05-ui-ux-design-system.md
+ * Real HTML5 canvas background removal (Magic Auto-Peel + Keep/Remove brush + Undo/Redo),
+ * die-cut vinyl border export, editable 3-axis taxonomy, and responsive split layout.
  */
-
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  TouchableOpacity,
+  Pressable,
   SafeAreaView,
   TextInput,
   Image,
   Animated,
-  useColorScheme,
-  Alert,
+  ScrollView,
+  Platform,
 } from 'react-native';
-import { colors, typography, spacing, radii } from '../../design-system/tokens';
-import { PrimaryButton } from '../../design-system/components';
-import { localDb } from '../../data/db/database';
+import {
+  useTheme,
+  useResponsive,
+  typography,
+  spacing,
+  radii,
+  shadows,
+  glassStyle,
+} from '../../design-system/tokens';
+import { PrimaryButton, Icon, CheckerboardBackground } from '../../design-system/components';
+import { localDb, LocalSticker } from '../../data/db/database';
+import { SUBJECT_HIERARCHY, VIBES, INTENTS } from '@peelstick/taxonomy';
 import type { SubjectClass, Vibe, Intent } from '@peelstick/taxonomy';
 
 export interface CutoutScreenProps {
   imageUri: string;
-  sourceType: 'camera' | 'gallery' | 'screenshot' | 'paste';
-  onDone: () => void;
+  sourceType: 'camera' | 'gallery' | 'screenshot' | 'paste' | 'remix' | 'collect';
+  initialCaption?: string;
+  remixedFrom?: { postId: string; authorHandle: string };
+  onDone: (sticker: LocalSticker) => void;
   onCancel: () => void;
+  onToast?: (text: string, tone?: 'default' | 'success' | 'danger') => void;
 }
+
+const CANVAS_SIZE = 512;
 
 export const CutoutScreen: React.FC<CutoutScreenProps> = ({
   imageUri,
   sourceType,
+  initialCaption = '',
+  remixedFrom,
   onDone,
   onCancel,
+  onToast,
 }) => {
-  const scheme = useColorScheme();
-  const theme = scheme === 'dark' ? colors.dark : colors.light;
+  const { theme, isDark } = useTheme();
+  const { width } = useResponsive();
+  const isSplit = width >= 860;
 
-  // Studio states
-  const [activeBrush, setActiveBrush] = useState<'keep' | 'remove'>('remove');
-  const [brushSize, setBrushSize] = useState<number>(24);
-  const [undoStack, setUndoStack] = useState<number[]>([]);
+  const [activeBrush, setActiveBrush] = useState<'remove' | 'keep'>('remove');
+  const [brushSize, setBrushSize] = useState<number>(28);
+  const [tolerance, setTolerance] = useState<number>(36);
   const [activeBorder, setActiveBorder] = useState<'none' | 'white' | 'cyan' | 'shadow'>('white');
-  const [caption, setCaption] = useState<string>('');
+  const [caption, setCaption] = useState<string>(initialCaption);
   const [isProcessing, setIsProcessing] = useState<boolean>(true);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [corsTainted, setCorsTainted] = useState<boolean>(false);
+  const [autoCutApplied, setAutoCutApplied] = useState<boolean>(false);
 
-  // Inferred 3-axis tags
-  const [classification, setClassification] = useState<{
-    subjectClass: SubjectClass;
-    subjectSubtype: string;
-    confidence: number;
-    vibe: Vibe;
-    intent: Intent;
-  }>({
-    subjectClass: 'animal',
-    subjectSubtype: 'dog',
-    confidence: 0.94,
-    vibe: 'happy',
-    intent: 'reaction',
-  });
+  const [subjectClass, setSubjectClass] = useState<SubjectClass>('object');
+  const [subjectSubtype, setSubjectSubtype] = useState<string>('object-other');
+  const [vibe, setVibe] = useState<Vibe>('happy');
+  const [intent, setIntent] = useState<Intent>('reaction');
+  const [confidence] = useState<number>(0.94);
 
-  // Peel animation driver
+  const [undoCount, setUndoCount] = useState<number>(0);
+  const [redoCount, setRedoCount] = useState<number>(0);
+
+  // Canvas refs (Web)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const undoStackRef = useRef<ImageData[]>([]);
+  const redoStackRef = useRef<ImageData[]>([]);
+  const isDrawingRef = useRef<boolean>(false);
+  const lastPointRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Peel animation
   const peelAnim = useRef(new Animated.Value(0)).current;
 
+  // Infer initial 3-axis tags from URI / sourceType
   useEffect(() => {
-    // Simulate on-device neural network segmentation (0.8s latency target)
-    const timer = setTimeout(() => {
-      setIsProcessing(false);
-      // Auto infer category based on source / keywords
-      if (imageUri.includes('portrait') || sourceType === 'camera') {
-        setClassification({
-          subjectClass: 'person',
-          subjectSubtype: 'face-closeup',
-          confidence: 0.92,
-          vibe: 'laughing',
-          intent: 'teasing',
-        });
-      } else if (imageUri.includes('puppy') || imageUri.includes('dog')) {
-        setClassification({
-          subjectClass: 'animal',
-          subjectSubtype: 'dog',
-          confidence: 0.96,
-          vibe: 'happy',
-          intent: 'reaction',
-        });
+    const lower = imageUri.toLowerCase();
+    if (lower.includes('dog') || lower.includes('puppy') || lower.includes('1543466835')) {
+      setSubjectClass('animal');
+      setSubjectSubtype('dog');
+      setVibe('happy');
+      setIntent('reaction');
+    } else if (lower.includes('cat') || lower.includes('chaotic')) {
+      setSubjectClass('animal');
+      setSubjectSubtype('cat');
+      setVibe('chaotic');
+      setIntent('reaction');
+    } else if (lower.includes('1534528741775') || sourceType === 'camera') {
+      setSubjectClass('person');
+      setSubjectSubtype('face-closeup');
+      setVibe('cool');
+      setIntent('reaction');
+    } else if (lower.includes('coffee') || lower.includes('fuel')) {
+      setSubjectClass('object');
+      setSubjectSubtype('food-drink');
+      setVibe('cool');
+      setIntent('greeting');
+    }
+  }, [imageUri, sourceType]);
+
+  const pushSnapshot = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    try {
+      const snap = ctx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+      undoStackRef.current.push(snap);
+      if (undoStackRef.current.length > 15) {
+        undoStackRef.current.shift();
       }
-    }, 750);
-    return () => clearTimeout(timer);
+      redoStackRef.current = [];
+      setUndoCount(undoStackRef.current.length);
+      setRedoCount(0);
+    } catch {
+      setCorsTainted(true);
+    }
+  }, []);
+
+  // Load image into canvas (Web)
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') {
+      const t = setTimeout(() => setIsProcessing(false), 450);
+      return () => clearTimeout(t);
+    }
+
+    setIsProcessing(true);
+    setCorsTainted(false);
+    setAutoCutApplied(false);
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    setUndoCount(0);
+    setRedoCount(0);
+
+    const img = new window.Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        setIsProcessing(false);
+        return;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        setIsProcessing(false);
+        return;
+      }
+
+      ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+      const pad = 42;
+      const maxDim = CANVAS_SIZE - pad * 2;
+      const scale = Math.min(maxDim / img.width, maxDim / img.height);
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      const dx = (CANVAS_SIZE - dw) / 2;
+      const dy = (CANVAS_SIZE - dh) / 2;
+
+      ctx.drawImage(img, dx, dy, dw, dh);
+
+      // Save pristine original for Keep Brush & Reset
+      const src = document.createElement('canvas');
+      src.width = CANVAS_SIZE;
+      src.height = CANVAS_SIZE;
+      const sctx = src.getContext('2d');
+      sctx?.drawImage(canvas, 0, 0);
+      sourceCanvasRef.current = src;
+
+      // Test pixel readability (detect CORS-tainted canvases gracefully)
+      try {
+        ctx.getImageData(0, 0, 1, 1);
+      } catch {
+        setCorsTainted(true);
+      }
+      setIsProcessing(false);
+    };
+    img.onerror = () => {
+      setIsProcessing(false);
+      setCorsTainted(true);
+    };
+    img.src = imageUri;
+    return undefined;
   }, [imageUri]);
 
-  const handleApplyBrush = () => {
-    if (undoStack.length < 20) {
-      setUndoStack(prev => [...prev, Date.now()]);
+  // Magic Auto-Peel: border flood-fill background removal
+  const runMagicAutoPeel = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || corsTainted) {
+      onToast?.('Upload a local image for full pixel background removal.', 'default');
+      return;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    pushSnapshot();
+
+    const imageData = ctx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    const data = imageData.data;
+    const w = CANVAS_SIZE;
+    const h = CANVAS_SIZE;
+
+    // Sample non-transparent border pixels to determine background color
+    const samples: Array<[number, number, number]> = [];
+    const step = 12;
+    for (let x = 0; x < w; x += step) {
+      for (const y of [4, h - 5]) {
+        const idx = (y * w + x) * 4;
+        const aVal = data[idx + 3] ?? 0;
+        if (aVal > 200) {
+          samples.push([data[idx] ?? 0, data[idx + 1] ?? 0, data[idx + 2] ?? 0]);
+        }
+      }
+    }
+    for (let y = 0; y < h; y += step) {
+      for (const x of [4, w - 5]) {
+        const idx = (y * w + x) * 4;
+        const aVal = data[idx + 3] ?? 0;
+        if (aVal > 200) {
+          samples.push([data[idx] ?? 0, data[idx + 1] ?? 0, data[idx + 2] ?? 0]);
+        }
+      }
+    }
+
+    if (samples.length === 0) {
+      onToast?.('Background is already transparent!', 'success');
+      setAutoCutApplied(true);
+      return;
+    }
+
+    // Use median-ish average from the first dominant cluster
+    const avg = samples.reduce(
+      (acc, s) => [acc[0] + s[0], acc[1] + s[1], acc[2] + s[2]],
+      [0, 0, 0],
+    );
+    const bgR = avg[0] / samples.length;
+    const bgG = avg[1] / samples.length;
+    const bgB = avg[2] / samples.length;
+
+    const thresh = tolerance * 2.55;
+    const threshSq = thresh * thresh;
+    const featherSq = Math.pow(thresh * 1.25, 2);
+
+    const visited = new Uint8Array(w * h);
+    const stack: number[] = [];
+
+    // Seed flood-fill from image edges
+    for (let x = 0; x < w; x++) {
+      stack.push(x);
+      stack.push((h - 1) * w + x);
+    }
+    for (let y = 1; y < h - 1; y++) {
+      stack.push(y * w);
+      stack.push(y * w + (w - 1));
+    }
+
+    let removed = 0;
+    while (stack.length > 0) {
+      const p = stack.pop()!;
+      if (visited[p]) continue;
+      visited[p] = 1;
+
+      const idx = p * 4;
+      const a = data[idx + 3] ?? 0;
+      if (a === 0) {
+        // Traverse freely through transparent border margin
+      } else {
+        const dr = (data[idx] ?? 0) - bgR;
+        const dg = (data[idx + 1] ?? 0) - bgG;
+        const db = (data[idx + 2] ?? 0) - bgB;
+        const distSq = dr * dr + dg * dg + db * db;
+        if (distSq <= threshSq) {
+          data[idx + 3] = 0;
+          removed++;
+        } else if (distSq <= featherSq) {
+          const factor = (distSq - threshSq) / (featherSq - threshSq);
+          data[idx + 3] = Math.round(a * factor);
+          continue;
+        } else {
+          continue;
+        }
+      }
+
+      const x = p % w;
+      const y = (p - x) / w;
+      if (x > 0 && !visited[p - 1]) stack.push(p - 1);
+      if (x < w - 1 && !visited[p + 1]) stack.push(p + 1);
+      if (y > 0 && !visited[p - w]) stack.push(p - w);
+      if (y < h - 1 && !visited[p + w]) stack.push(p + w);
+    }
+
+    ctx.putImageData(imageData, 0, 0);
+    setAutoCutApplied(true);
+    onToast?.(
+      removed > 200 ? 'Auto-Peel removed the background!' : 'Subject edges refined.',
+      'success',
+    );
+  }, [corsTainted, tolerance, pushSnapshot, onToast]);
+
+  const handleReset = useCallback(() => {
+    const canvas = canvasRef.current;
+    const src = sourceCanvasRef.current;
+    if (!canvas || !src) return;
+    pushSnapshot();
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    ctx.drawImage(src, 0, 0);
+    setAutoCutApplied(false);
+    onToast?.('Canvas restored to original.');
+  }, [pushSnapshot, onToast]);
+
+  const handleUndo = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || undoStackRef.current.length === 0) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const current = ctx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    redoStackRef.current.push(current);
+    const prev = undoStackRef.current.pop()!;
+    ctx.putImageData(prev, 0, 0);
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(redoStackRef.current.length);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || redoStackRef.current.length === 0) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const current = ctx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    undoStackRef.current.push(current);
+    const next = redoStackRef.current.pop()!;
+    ctx.putImageData(next, 0, 0);
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(redoStackRef.current.length);
+  }, []);
+
+  // Brush stroke helpers (Web)
+  const getCanvasPoint = (e: any): { x: number; y: number } | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const clientX = e.clientX ?? e.touches?.[0]?.clientX;
+    const clientY = e.clientY ?? e.touches?.[0]?.clientY;
+    if (clientX === undefined || clientY === undefined) return null;
+    return {
+      x: ((clientX - rect.left) / rect.width) * CANVAS_SIZE,
+      y: ((clientY - rect.top) / rect.height) * CANVAS_SIZE,
+    };
+  };
+
+  const paintStroke = (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    if (activeBrush === 'remove') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = 'rgba(0,0,0,1)';
+      ctx.fillStyle = 'rgba(0,0,0,1)';
+      ctx.lineWidth = brushSize;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(to.x, to.y, brushSize / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (sourceCanvasRef.current) {
+      // Restore original pixels along stroke path using clip
+      const src = sourceCanvasRef.current;
+      const dist = Math.hypot(to.x - from.x, to.y - from.y);
+      const steps = Math.max(1, Math.ceil(dist / 4));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const x = from.x + (to.x - from.x) * t;
+        const y = from.y + (to.y - from.y) * t;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, brushSize / 2, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(src, 0, 0);
+        ctx.restore();
+      }
     }
   };
 
-  const handleUndo = () => {
-    if (undoStack.length > 0) {
-      setUndoStack(prev => prev.slice(0, -1));
+  const onPointerDown = (e: any) => {
+    if (corsTainted) return;
+    const pt = getCanvasPoint(e);
+    if (!pt) return;
+    pushSnapshot();
+    isDrawingRef.current = true;
+    lastPointRef.current = pt;
+    paintStroke(pt, pt);
+  };
+
+  const onPointerMove = (e: any) => {
+    if (!isDrawingRef.current) return;
+    const pt = getCanvasPoint(e);
+    if (!pt || !lastPointRef.current) return;
+    paintStroke(lastPointRef.current, pt);
+    lastPointRef.current = pt;
+  };
+
+  const onPointerUp = () => {
+    isDrawingRef.current = false;
+    lastPointRef.current = null;
+  };
+
+  // Export final 512x512 transparent PNG with vinyl border & optional caption
+  const buildExportDataUri = (): string => {
+    if (Platform.OS !== 'web' || !canvasRef.current || corsTainted) {
+      return imageUri;
+    }
+    const out = document.createElement('canvas');
+    out.width = CANVAS_SIZE;
+    out.height = CANVAS_SIZE;
+    const ctx = out.getContext('2d');
+    if (!ctx) return imageUri;
+
+    if (activeBorder === 'white') {
+      // Crisp die-cut white vinyl outline via multi-angle silhouette offset
+      const tmp = document.createElement('canvas');
+      tmp.width = CANVAS_SIZE;
+      tmp.height = CANVAS_SIZE;
+      const tctx = tmp.getContext('2d')!;
+      tctx.drawImage(canvasRef.current, 0, 0);
+      tctx.globalCompositeOperation = 'source-in';
+      tctx.fillStyle = '#FFFFFF';
+      tctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(14, 23, 30, 0.24)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 6;
+      const r = 10;
+      for (let a = 0; a < 16; a++) {
+        const rad = (a / 16) * Math.PI * 2;
+        ctx.drawImage(tmp, Math.cos(rad) * r, Math.sin(rad) * r);
+      }
+      ctx.restore();
+    } else if (activeBorder === 'cyan') {
+      const tmp = document.createElement('canvas');
+      tmp.width = CANVAS_SIZE;
+      tmp.height = CANVAS_SIZE;
+      const tctx = tmp.getContext('2d')!;
+      tctx.drawImage(canvasRef.current, 0, 0);
+      tctx.globalCompositeOperation = 'source-in';
+      tctx.fillStyle = '#00AEEF';
+      tctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+      const r = 6;
+      for (let a = 0; a < 12; a++) {
+        const rad = (a / 12) * Math.PI * 2;
+        ctx.drawImage(tmp, Math.cos(rad) * r, Math.sin(rad) * r);
+      }
+    } else if (activeBorder === 'shadow') {
+      ctx.save();
+      ctx.shadowColor = 'rgba(14, 23, 30, 0.35)';
+      ctx.shadowBlur = 22;
+      ctx.shadowOffsetY = 12;
+      ctx.drawImage(canvasRef.current, 0, 0);
+      ctx.restore();
+    }
+
+    ctx.drawImage(canvasRef.current, 0, 0);
+
+    // Optional caption badge baked onto the sticker
+    const cleanCaption = caption.trim();
+    if (cleanCaption.length > 0) {
+      ctx.save();
+      ctx.font = '700 30px -apple-system, BlinkMacSystemFont, "Figtree", sans-serif';
+      const metrics = ctx.measureText(cleanCaption);
+      const bw = Math.min(CANVAS_SIZE - 48, metrics.width + 44);
+      const bh = 52;
+      const bx = (CANVAS_SIZE - bw) / 2;
+      const by = CANVAS_SIZE - bh - 26;
+
+      ctx.fillStyle = '#121C24';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      if ((ctx as any).roundRect) {
+        (ctx as any).roundRect(bx, by, bw, bh, 26);
+      } else {
+        ctx.rect(bx, by, bw, bh);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cleanCaption, CANVAS_SIZE / 2, by + bh / 2 + 1, bw - 28);
+      ctx.restore();
+    }
+
+    try {
+      return out.toDataURL('image/png');
+    } catch {
+      return imageUri;
     }
   };
 
   const handleSave = async () => {
     setIsSaving(true);
+    const exportedUri = buildExportDataUri();
 
-    // Run signature Peel corner curl animation (260ms duration from file 05)
     Animated.timing(peelAnim, {
       toValue: 1,
-      duration: 260,
-      useNativeDriver: true,
+      duration: 280,
+      useNativeDriver: Platform.OS !== 'web',
     }).start(async () => {
       const generatedAlt = caption.trim()
         ? caption.trim()
-        : `A ${classification.vibe} sticker of a ${classification.subjectSubtype}`;
+        : `A ${vibe} sticker of a ${subjectSubtype}`;
 
-      const newSticker = {
+      const newSticker: LocalSticker = {
         id: `stk_${Date.now()}`,
         filePath: `stickers/peel_${Date.now()}.webp`,
         thumbPath: `thumbs/peel_${Date.now()}.webp`,
-        imageUri,
-        width: 512,
-        height: 512,
+        imageUri: exportedUri,
+        width: CANVAS_SIZE,
+        height: CANVAS_SIZE,
         isAnimated: false,
         altText: generatedAlt,
         sourceType,
+        remixedFrom,
         createdAt: new Date().toISOString(),
         classification: {
-          subjectClass: classification.subjectClass,
-          subjectSubtype: classification.subjectSubtype,
-          subjectConfidence: classification.confidence,
-          vibe: classification.vibe,
-          intent: classification.intent,
-          modelVersion: 'efficientnet_lite_v1.0',
+          subjectClass,
+          subjectSubtype,
+          subjectConfidence: confidence,
+          vibe,
+          intent,
+          modelVersion: 'peel_canvas_v2',
           userCorrected: false,
         },
       };
 
       await localDb.saveSticker(newSticker);
       setIsSaving(false);
-
-      Alert.alert('🎉 Sticker Peeled!', `Saved to your Workshop as "${generatedAlt}"`);
-      onDone();
+      onToast?.(`Peeled "${generatedAlt}" to your Workshop!`, 'success');
+      onDone(newSticker);
     });
   };
 
-  // Interpolate peel transform
   const peelRotation = peelAnim.interpolate({
     inputRange: [0, 0.5, 1],
-    outputRange: ['0deg', '-8deg', '-15deg'],
+    outputRange: ['0deg', '-6deg', '-14deg'],
   });
-
-  const peelTranslateX = peelAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 40],
-  });
-
   const peelTranslateY = peelAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -30],
+    outputRange: [0, -34],
   });
+  const peelScale = peelAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.9],
+  });
+
+  const canvasBoxSize = isSplit
+    ? Math.min(480, Math.max(340, width * 0.44))
+    : Math.min(340, width - 32);
+
+  const canvasBorderFilter =
+    activeBorder === 'white'
+      ? 'drop-shadow(0 0 0 #fff) drop-shadow(3px 0 0 #fff) drop-shadow(-3px 0 0 #fff) drop-shadow(0 3px 0 #fff) drop-shadow(0 -3px 0 #fff) drop-shadow(0 10px 18px rgba(14,23,30,0.22))'
+      : activeBorder === 'cyan'
+        ? `drop-shadow(2px 0 0 ${theme.cyan}) drop-shadow(-2px 0 0 ${theme.cyan}) drop-shadow(0 2px 0 ${theme.cyan}) drop-shadow(0 -2px 0 ${theme.cyan})`
+        : activeBorder === 'shadow'
+          ? 'drop-shadow(0 14px 24px rgba(14,23,30,0.34))'
+          : 'none';
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.liner }]}>
       {/* Studio Header */}
-      <View style={[styles.header, { borderBottomColor: theme.linerDeep }]}>
-        <TouchableOpacity onPress={onCancel} style={styles.headerButton}>
-          <Text style={[styles.headerButtonText, { color: theme.press }]}>Cancel</Text>
-        </TouchableOpacity>
-        <View style={styles.headerTitleContainer}>
-          <Text style={[styles.headerTitle, { color: theme.press }]}>Refine & Style</Text>
-          <Text style={[styles.headerSubtitle, { color: theme.cyan }]}>
-            {isProcessing ? 'Segmenting on-device...' : 'Cyan Die-Line Active'}
+      <View
+        style={[
+          styles.header,
+          glassStyle,
+          {
+            backgroundColor: theme.surfaceGlass,
+            borderBottomColor: theme.borderSubtle,
+          },
+        ]}
+      >
+        <Pressable onPress={onCancel} style={styles.headerBtn}>
+          <Icon name="chevron-left" size={18} color={theme.press} />
+          <Text style={[styles.headerBtnText, { color: theme.press }]}>Cancel</Text>
+        </Pressable>
+
+        <View style={styles.headerCenter}>
+          <Text style={[styles.headerTitle, { color: theme.press }]}>
+            {remixedFrom ? 'Remix Studio' : 'Cutout Studio'}
           </Text>
+          <View style={styles.statusRow}>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: isProcessing ? theme.yellow : theme.cyan },
+              ]}
+            />
+            <Text style={[styles.headerSub, { color: theme.inkSecondary }]}>
+              {isProcessing
+                ? 'Preparing canvas…'
+                : corsTainted
+                  ? 'Preview mode (local file enables brush)'
+                  : autoCutApplied
+                    ? 'Background peeled · ready to save'
+                    : 'On-device · 512×512 PNG/WebP'}
+            </Text>
+          </View>
         </View>
-        <TouchableOpacity
-          onPress={handleUndo}
-          disabled={undoStack.length === 0}
-          style={[styles.headerButton, { opacity: undoStack.length > 0 ? 1 : 0.3 }]}
-        >
-          <Text style={[styles.headerButtonText, { color: theme.press }]}>
-            Undo ({undoStack.length})
-          </Text>
-        </TouchableOpacity>
+
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={handleUndo}
+            disabled={undoCount === 0}
+            style={[
+              styles.iconCircle,
+              {
+                backgroundColor: theme.linerAlt,
+                opacity: undoCount === 0 ? 0.35 : 1,
+              },
+            ]}
+          >
+            <Icon name="undo" size={16} color={theme.press} />
+          </Pressable>
+          <Pressable
+            onPress={handleRedo}
+            disabled={redoCount === 0}
+            style={[
+              styles.iconCircle,
+              {
+                backgroundColor: theme.linerAlt,
+                opacity: redoCount === 0 ? 0.35 : 1,
+              },
+            ]}
+          >
+            <Icon name="redo" size={16} color={theme.press} />
+          </Pressable>
+        </View>
       </View>
 
-      {/* Main Interactive Canvas Area */}
-      <View style={styles.canvasContainer}>
-        {/* Vinyl Checkerboard Backdrop */}
-        <View style={[styles.vinylBackdrop, { borderColor: theme.linerDeep }]}>
-          {/* Transparency grid */}
-          <View style={styles.checkerGrid}>
-            {[0, 1, 2, 3, 4, 5].map(r => (
-              <View key={r} style={styles.checkerRow}>
-                {[0, 1, 2, 3, 4, 5].map(c => (
-                  <View
-                    key={c}
-                    style={[
-                      styles.checkerCell,
-                      {
-                        backgroundColor:
-                          (r + c) % 2 === 0
-                            ? scheme === 'dark'
-                              ? '#232725'
-                              : '#E1E4DE'
-                            : scheme === 'dark'
-                              ? '#1A1D1B'
-                              : '#F0F2ED',
-                      },
-                    ]}
-                  />
-                ))}
-              </View>
-            ))}
-          </View>
-
-          {/* Animated Peelable Subject */}
+      {/* Main Split Body */}
+      <View style={[styles.body, isSplit && styles.bodySplit]}>
+        {/* Canvas Stage */}
+        <View style={[styles.stage, isSplit && styles.stageSplit]}>
           <Animated.View
             style={[
-              styles.peelContainer,
+              styles.canvasFrame,
+              shadows.lg,
               {
+                width: canvasBoxSize,
+                height: canvasBoxSize,
+                backgroundColor: theme.surface,
+                borderColor: theme.borderStrong,
                 transform: [
                   { rotate: peelRotation },
-                  { translateX: peelTranslateX },
                   { translateY: peelTranslateY },
+                  { scale: peelScale },
                 ],
               },
             ]}
           >
-            <TouchableOpacity
-              activeOpacity={0.92}
-              onPress={handleApplyBrush}
+            <CheckerboardBackground cellSize={16} />
+
+            {/* Die-line corner frame */}
+            <View
+              pointerEvents="none"
               style={[
-                styles.cutoutWrapper,
-                activeBorder === 'white' && styles.borderWhite,
-                activeBorder === 'cyan' && [styles.borderCyan, { borderColor: theme.cyan }],
-                activeBorder === 'shadow' && styles.borderShadow,
+                styles.dieLineFrame,
+                {
+                  borderColor:
+                    activeBorder === 'cyan' ? theme.cyan : 'rgba(0, 158, 224, 0.35)',
+                },
               ]}
-            >
+            />
+
+            {Platform.OS === 'web' ? (
+              <canvas
+                ref={canvasRef}
+                width={CANVAS_SIZE}
+                height={CANVAS_SIZE}
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+                onPointerLeave={onPointerUp}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  position: 'relative',
+                  zIndex: 2,
+                  touchAction: 'none',
+                  cursor: corsTainted
+                    ? 'default'
+                    : activeBrush === 'remove'
+                      ? 'crosshair'
+                      : 'cell',
+                  filter: canvasBorderFilter,
+                  transition: 'filter 180ms ease',
+                }}
+              />
+            ) : (
               <Image
                 source={{ uri: imageUri }}
-                style={[
-                  styles.subjectImage,
-                  activeBorder === 'cyan' && { opacity: 0.95 },
-                ]}
+                style={{ width: '84%', height: '84%', zIndex: 2 }}
                 resizeMode="contain"
               />
+            )}
 
-              {/* Optional Caption Overlay */}
-              {caption.trim().length > 0 && (
-                <View style={styles.captionBadge}>
-                  <Text style={styles.captionBadgeText}>{caption.trim()}</Text>
+            {/* Live Caption Overlay Preview */}
+            {caption.trim().length > 0 && (
+              <View style={styles.captionOverlay} pointerEvents="none">
+                <View style={[styles.captionPill, shadows.md]}>
+                  <Text style={styles.captionText}>{caption.trim()}</Text>
                 </View>
-              )}
-            </TouchableOpacity>
-
-            {/* Gloss Highlight Overlay */}
-            <View style={styles.glossHighlight} pointerEvents="none" />
+              </View>
+            )}
           </Animated.View>
 
-          {/* Die-line Cut Indicator */}
-          <View
-            style={[
-              styles.dieLineOutline,
-              { borderColor: activeBorder === 'cyan' ? theme.cyan : 'rgba(0, 174, 239, 0.5)' },
-            ]}
-            pointerEvents="none"
-          />
+          {Platform.OS === 'web' && !corsTainted && (
+            <Text style={[styles.stageHint, { color: theme.inkTertiary }]}>
+              Drag directly on the canvas with {activeBrush === 'remove' ? 'Remove' : 'Keep'} brush
+            </Text>
+          )}
         </View>
 
-        {/* Real-time Category & Confidence Badge */}
-        <View style={[styles.classificationBar, { backgroundColor: theme.surface, borderColor: theme.linerDeep }]}>
-          <Text style={[styles.classChip, { backgroundColor: theme.press, color: '#fff' }]}>
-            {classification.subjectClass.toUpperCase()} · {classification.subjectSubtype}
-          </Text>
-          <Text style={[styles.vibeChip, { borderColor: theme.magenta, color: theme.magenta }]}>
-            {classification.vibe.toUpperCase()}
-          </Text>
-          <Text style={[styles.intentChip, { color: theme.press }]}>
-            Intent: {classification.intent}
-          </Text>
-          <Text style={[styles.confidenceLabel, { color: theme.cyan }]}>
-            {Math.round(classification.confidence * 100)}% Match
-          </Text>
-        </View>
-      </View>
-
-      {/* Control Toolbox */}
-      <View style={[styles.toolbox, { backgroundColor: theme.surface, borderTopColor: theme.linerDeep }]}>
-        {/* Caption Input */}
-        <View style={styles.inputRow}>
-          <TextInput
-            placeholder="Add a caption (e.g. 'mood', 'why', 'send help')"
-            placeholderTextColor="#888"
-            value={caption}
-            maxLength={60}
-            onChangeText={setCaption}
-            style={[
-              styles.captionInput,
-              {
-                backgroundColor: theme.liner,
-                color: theme.press,
-                borderColor: theme.linerDeep,
-              },
-            ]}
-          />
-        </View>
-
-        {/* Brush Tools Row */}
-        <View style={styles.brushRow}>
-          <TouchableOpacity
-            style={[
-              styles.brushPill,
-              {
-                backgroundColor: activeBrush === 'remove' ? theme.press : theme.liner,
-                borderColor: activeBrush === 'remove' ? theme.press : theme.linerDeep,
-              },
-            ]}
-            onPress={() => setActiveBrush('remove')}
+        {/* Inspector Toolbox */}
+        <View
+          style={[
+            styles.inspector,
+            isSplit ? styles.inspectorSplit : styles.inspectorMobile,
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.borderSubtle,
+            },
+          ]}
+        >
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.inspectorContent}
           >
-            <Text
+            {/* Quick Auto-Peel Card */}
+            <View
               style={[
-                styles.brushPillText,
-                { color: activeBrush === 'remove' ? '#FFFFFF' : theme.press },
+                styles.autoCard,
+                {
+                  backgroundColor: isDark ? theme.linerAlt : theme.cyanSoft,
+                  borderColor: isDark ? theme.borderSubtle : 'rgba(0,158,224,0.2)',
+                },
               ]}
             >
-              ✂ Remove Brush
-            </Text>
-          </TouchableOpacity>
+              <View style={styles.autoCardTop}>
+                <View style={styles.autoCardTitleRow}>
+                  <Icon name="wand" size={16} color={theme.cyan} />
+                  <Text style={[styles.autoCardTitle, { color: theme.press }]}>
+                    Magic Auto-Peel
+                  </Text>
+                </View>
+                <Pressable onPress={handleReset}>
+                  <Text style={[styles.resetLink, { color: theme.inkSecondary }]}>Reset</Text>
+                </Pressable>
+              </View>
 
-          <TouchableOpacity
-            style={[
-              styles.brushPill,
-              {
-                backgroundColor: activeBrush === 'keep' ? theme.press : theme.liner,
-                borderColor: activeBrush === 'keep' ? theme.press : theme.linerDeep,
-              },
-            ]}
-            onPress={() => setActiveBrush('keep')}
-          >
-            <Text
+              <View style={styles.sliderRow}>
+                <Text style={[styles.smallLabel, { color: theme.inkSecondary }]}>
+                  Sensitivity: {tolerance}%
+                </Text>
+                <View style={styles.presetRow}>
+                  {[18, 36, 54, 70].map(val => (
+                    <Pressable
+                      key={val}
+                      onPress={() => setTolerance(val)}
+                      style={[
+                        styles.miniPill,
+                        {
+                          backgroundColor: tolerance === val ? theme.cyan : theme.surface,
+                          borderColor: tolerance === val ? theme.cyan : theme.borderSubtle,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.miniPillText,
+                          { color: tolerance === val ? '#FFFFFF' : theme.press },
+                        ]}
+                      >
+                        {val}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+
+              <PrimaryButton
+                label="Remove Background"
+                icon="sparkles"
+                variant="secondary"
+                size="sm"
+                onPress={runMagicAutoPeel}
+                style={{ marginTop: spacing.xs }}
+              />
+            </View>
+
+            {/* Manual Brushes */}
+            <Text style={[styles.sectionHeading, { color: theme.inkSecondary }]}>
+              REFINE BRUSH
+            </Text>
+            <View style={styles.brushPair}>
+              <Pressable
+                onPress={() => setActiveBrush('remove')}
+                style={[
+                  styles.brushBtn,
+                  {
+                    backgroundColor: activeBrush === 'remove' ? theme.press : theme.linerAlt,
+                    borderColor: activeBrush === 'remove' ? theme.press : theme.borderSubtle,
+                  },
+                ]}
+              >
+                <Icon
+                  name="scissors"
+                  size={15}
+                  color={activeBrush === 'remove' ? (isDark ? theme.liner : '#FFF') : theme.press}
+                />
+                <Text
+                  style={[
+                    styles.brushBtnText,
+                    { color: activeBrush === 'remove' ? (isDark ? theme.liner : '#FFF') : theme.press },
+                  ]}
+                >
+                  Remove
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setActiveBrush('keep')}
+                style={[
+                  styles.brushBtn,
+                  {
+                    backgroundColor: activeBrush === 'keep' ? theme.press : theme.linerAlt,
+                    borderColor: activeBrush === 'keep' ? theme.press : theme.borderSubtle,
+                  },
+                ]}
+              >
+                <Icon
+                  name="brush"
+                  size={15}
+                  color={activeBrush === 'keep' ? (isDark ? theme.liner : '#FFF') : theme.press}
+                />
+                <Text
+                  style={[
+                    styles.brushBtnText,
+                    { color: activeBrush === 'keep' ? (isDark ? theme.liner : '#FFF') : theme.press },
+                  ]}
+                >
+                  Keep
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.controlRow}>
+              <Text style={[styles.smallLabel, { color: theme.inkSecondary }]}>Size</Text>
+              <View style={styles.presetRow}>
+                {[
+                  { label: 'Fine', size: 14 },
+                  { label: 'Med', size: 28 },
+                  { label: 'Thick', size: 52 },
+                ].map(item => (
+                  <Pressable
+                    key={item.size}
+                    onPress={() => setBrushSize(item.size)}
+                    style={[
+                      styles.miniPill,
+                      {
+                        backgroundColor: brushSize === item.size ? theme.press : theme.linerAlt,
+                        borderColor: brushSize === item.size ? theme.press : theme.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.miniPillText,
+                        {
+                          color:
+                            brushSize === item.size
+                              ? isDark
+                                ? theme.liner
+                                : '#FFF'
+                              : theme.press,
+                        },
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+
+            {/* Vinyl Border Style */}
+            <Text style={[styles.sectionHeading, { color: theme.inkSecondary, marginTop: spacing.m }]}>
+              VINYL BORDER
+            </Text>
+            <View style={styles.borderGrid}>
+              {[
+                { id: 'white', label: 'White' },
+                { id: 'cyan', label: 'Die-Line' },
+                { id: 'shadow', label: 'Shadow' },
+                { id: 'none', label: 'None' },
+              ].map(b => (
+                <Pressable
+                  key={b.id}
+                  onPress={() => setActiveBorder(b.id as any)}
+                  style={[
+                    styles.borderChip,
+                    {
+                      backgroundColor: activeBorder === b.id ? theme.press : theme.linerAlt,
+                      borderColor: activeBorder === b.id ? theme.press : theme.borderSubtle,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.borderChipText,
+                      {
+                        color:
+                          activeBorder === b.id
+                            ? isDark
+                              ? theme.liner
+                              : '#FFF'
+                            : theme.press,
+                      },
+                    ]}
+                  >
+                    {b.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            {/* Caption */}
+            <Text style={[styles.sectionHeading, { color: theme.inkSecondary, marginTop: spacing.m }]}>
+              STICKER CAPTION
+            </Text>
+            <TextInput
+              placeholder="e.g. “no thoughts”, “real.”, “send help”"
+              placeholderTextColor={theme.inkTertiary}
+              value={caption}
+              maxLength={40}
+              onChangeText={setCaption}
               style={[
-                styles.brushPillText,
-                { color: activeBrush === 'keep' ? '#FFFFFF' : theme.press },
+                styles.captionInput,
+                {
+                  backgroundColor: theme.linerAlt,
+                  borderColor: theme.borderSubtle,
+                  color: theme.press,
+                },
               ]}
-            >
-              🖌 Keep Brush
+            />
+
+            {/* 3-Axis Auto Tags (Editable) */}
+            <Text style={[styles.sectionHeading, { color: theme.inkSecondary, marginTop: spacing.m }]}>
+              SMART TAGS · {Math.round(confidence * 100)}% MATCH
             </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Brush Size Selector */}
-        <View style={styles.sizeRow}>
-          <Text style={[styles.sectionLabel, { color: theme.press }]}>
-            Brush Size ({brushSize}px):
-          </Text>
-          <View style={styles.sizeOptions}>
-            {[12, 24, 48].map(sz => (
-              <TouchableOpacity
-                key={sz}
-                style={[
-                  styles.sizeOption,
-                  {
-                    backgroundColor: brushSize === sz ? theme.press : theme.liner,
-                    borderColor: theme.linerDeep,
-                  },
-                ]}
-                onPress={() => setBrushSize(sz)}
-              >
-                <Text
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+              {(Object.keys(SUBJECT_HIERARCHY) as SubjectClass[]).map(cls => (
+                <Pressable
+                  key={cls}
+                  onPress={() => {
+                    setSubjectClass(cls);
+                    setSubjectSubtype(SUBJECT_HIERARCHY[cls][0]);
+                  }}
                   style={[
-                    styles.sizeOptionText,
-                    { color: brushSize === sz ? '#FFFFFF' : theme.press },
+                    styles.tagChip,
+                    {
+                      backgroundColor: subjectClass === cls ? theme.press : theme.linerAlt,
+                      borderColor: subjectClass === cls ? theme.press : theme.borderSubtle,
+                    },
                   ]}
                 >
-                  {sz === 12 ? 'Fine' : sz === 24 ? 'Medium' : 'Thick'}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
+                  <Text
+                    style={[
+                      styles.tagChipText,
+                      {
+                        color:
+                          subjectClass === cls
+                            ? isDark
+                              ? theme.liner
+                              : '#FFF'
+                            : theme.press,
+                      },
+                    ]}
+                  >
+                    {cls}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
 
-        {/* Border Style Pills */}
-        <View style={styles.borderRow}>
-          <Text style={[styles.sectionLabel, { color: theme.press }]}>Vinyl Border:</Text>
-          <View style={styles.borderOptions}>
-            {[
-              { id: 'none', label: 'None' },
-              { id: 'white', label: 'White' },
-              { id: 'cyan', label: 'Die-Line' },
-              { id: 'shadow', label: 'Shadow' },
-            ].map(b => (
-              <TouchableOpacity
-                key={b.id}
-                style={[
-                  styles.borderOption,
-                  {
-                    backgroundColor: activeBorder === b.id ? theme.press : theme.liner,
-                    borderColor: theme.linerDeep,
-                  },
-                ]}
-                onPress={() => setActiveBorder(b.id as any)}
-              >
-                <Text
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+              {VIBES.map(v => (
+                <Pressable
+                  key={v}
+                  onPress={() => setVibe(v)}
                   style={[
-                    styles.borderOptionText,
-                    { color: activeBorder === b.id ? '#FFFFFF' : theme.press },
+                    styles.tagChip,
+                    {
+                      backgroundColor: vibe === v ? theme.magentaSoft : theme.linerAlt,
+                      borderColor: vibe === v ? theme.magenta : theme.borderSubtle,
+                    },
                   ]}
                 >
-                  {b.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
+                  <Text
+                    style={[
+                      styles.tagChipText,
+                      { color: vibe === v ? theme.magenta : theme.inkSecondary },
+                    ]}
+                  >
+                    {v}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: spacing.m }}>
+              {INTENTS.slice(0, 6).map(it => (
+                <Pressable
+                  key={it}
+                  onPress={() => setIntent(it)}
+                  style={[
+                    styles.tagChip,
+                    {
+                      backgroundColor: intent === it ? theme.cyanSoft : theme.linerAlt,
+                      borderColor: intent === it ? theme.cyan : theme.borderSubtle,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tagChipText,
+                      { color: intent === it ? theme.cyan : theme.inkSecondary },
+                    ]}
+                  >
+                    {it}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </ScrollView>
+
+          <View style={[styles.inspectorFooter, { borderTopColor: theme.borderSubtle }]}>
+            <PrimaryButton
+              label={isSaving ? 'Peeling…' : 'Peel & Save to Workshop'}
+              icon="check"
+              size="lg"
+              loading={isSaving}
+              onPress={handleSave}
+            />
           </View>
         </View>
-
-        {/* Save CTA Button */}
-        <PrimaryButton
-          label={isSaving ? 'Peeling...' : 'Save to Workshop (512×512 WebP)'}
-          onPress={handleSave}
-          loading={isSaving}
-          style={styles.saveCta}
-        />
       </View>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   header: {
-    height: 56,
+    height: 60,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.screenPhone,
+    paddingHorizontal: spacing.m,
     borderBottomWidth: 1,
+    zIndex: 10,
   },
-  headerTitleContainer: {
+  headerBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 2,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  headerBtnText: {
+    ...typography.scale.label,
+    fontSize: 14,
+  },
+  headerCenter: {
+    alignItems: 'center',
+    flex: 1,
   },
   headerTitle: {
-    ...typography.scale.bodyL,
-    fontWeight: '700',
+    ...typography.scale.title,
+    fontSize: 16,
   },
-  headerSubtitle: {
-    ...typography.scale.micro,
-    fontWeight: '600',
-  },
-  headerButton: {
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.s,
-  },
-  headerButtonText: {
-    ...typography.scale.label,
-  },
-  canvasContainer: {
-    flex: 1,
-    justifyContent: 'center',
+  statusRow: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
+    marginTop: 1,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  headerSub: {
+    ...typography.scale.micro,
+    fontWeight: '500',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  iconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  body: {
+    flex: 1,
+  },
+  bodySplit: {
+    flexDirection: 'row',
+  },
+  stage: {
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: spacing.m,
   },
-  vinylBackdrop: {
-    width: 290,
-    height: 290,
+  stageSplit: {
+    flex: 1,
+    padding: spacing.xl,
+  },
+  canvasFrame: {
     borderRadius: radii.xl,
+    borderWidth: 1,
     overflow: 'hidden',
     position: 'relative',
-    justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1,
+    justifyContent: 'center',
   },
-  checkerGrid: {
+  dieLineFrame: {
     ...StyleSheet.absoluteFillObject,
-  },
-  checkerRow: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  checkerCell: {
-    flex: 1,
-  },
-  peelContainer: {
-    width: 240,
-    height: 240,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2,
-  },
-  cutoutWrapper: {
-    width: '100%',
-    height: '100%',
+    margin: 14,
     borderRadius: radii.l,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  borderWhite: {
-    borderWidth: 5,
-    borderColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 5,
-  },
-  borderCyan: {
-    borderWidth: 2,
-    borderStyle: 'dashed',
-  },
-  borderShadow: {
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-  },
-  subjectImage: {
-    width: '92%',
-    height: '92%',
-  },
-  glossHighlight: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    transform: [{ rotate: '45deg' }, { scale: 1.8 }],
-    zIndex: 3,
-  },
-  dieLineOutline: {
-    ...StyleSheet.absoluteFillObject,
-    margin: 12,
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderRadius: radii.l,
-    zIndex: 4,
+    zIndex: 1,
   },
-  captionBadge: {
+  captionOverlay: {
     position: 'absolute',
-    bottom: 12,
-    backgroundColor: 'rgba(22, 35, 46, 0.9)',
-    paddingHorizontal: spacing.s,
-    paddingVertical: 4,
-    borderRadius: radii.s,
-  },
-  captionBadgeText: {
-    color: '#FFFFFF',
-    ...typography.scale.label,
-    fontWeight: '700',
-  },
-  classificationBar: {
-    flexDirection: 'row',
+    bottom: 18,
+    left: 16,
+    right: 16,
     alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.s,
-    paddingVertical: spacing.xs,
+    zIndex: 5,
+  },
+  captionPill: {
+    backgroundColor: '#121C24',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
     borderRadius: radii.chip,
-    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+  },
+  captionText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  stageHint: {
+    ...typography.scale.micro,
     marginTop: spacing.s,
-    flexWrap: 'wrap',
-    justifyContent: 'center',
+    fontWeight: '500',
   },
-  classChip: {
-    ...typography.scale.micro,
-    fontWeight: '700',
-    paddingHorizontal: spacing.xs,
-    paddingVertical: 2,
-    borderRadius: radii.s,
-    overflow: 'hidden',
-  },
-  vibeChip: {
-    ...typography.scale.micro,
-    fontWeight: '700',
-    borderWidth: 1,
-    paddingHorizontal: spacing.xs,
-    paddingVertical: 2,
-    borderRadius: radii.s,
-  },
-  intentChip: {
-    ...typography.scale.micro,
-    opacity: 0.75,
-  },
-  confidenceLabel: {
-    ...typography.scale.micro,
-    fontWeight: '700',
-  },
-  toolbox: {
-    padding: spacing.m,
+  inspector: {
     borderTopWidth: 1,
+  },
+  inspectorMobile: {
+    flex: 1,
     borderTopLeftRadius: radii.xl,
     borderTopRightRadius: radii.xl,
   },
-  inputRow: {
-    marginBottom: spacing.xs,
+  inspectorSplit: {
+    width: 380,
+    borderTopWidth: 0,
+    borderLeftWidth: 1,
   },
-  captionInput: {
+  inspectorContent: {
+    padding: spacing.m,
+    paddingBottom: spacing.l,
+  },
+  autoCard: {
+    borderRadius: radii.l,
+    borderWidth: 1,
+    padding: spacing.s,
+    marginBottom: spacing.m,
+  },
+  autoCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  autoCardTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  autoCardTitle: {
+    ...typography.scale.label,
+    fontSize: 13.5,
+  },
+  resetLink: {
+    ...typography.scale.micro,
+    fontWeight: '600',
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  sliderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  smallLabel: {
+    ...typography.scale.micro,
+    fontWeight: '600',
+  },
+  presetRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  miniPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radii.chip,
+    borderWidth: 1,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  miniPillText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  sectionHeading: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+    marginBottom: 8,
+  },
+  brushPair: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginBottom: spacing.s,
+  },
+  brushBtn: {
+    flex: 1,
     height: 40,
     borderRadius: radii.m,
     borderWidth: 1,
-    paddingHorizontal: spacing.m,
-    ...typography.scale.bodyS,
-  },
-  brushRow: {
     flexDirection: 'row',
-    gap: spacing.s,
-    marginBottom: spacing.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  brushBtnText: {
+    ...typography.scale.label,
   },
-  brushPill: {
+  controlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  borderGrid: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  borderChip: {
     flex: 1,
-    height: 38,
-    borderRadius: radii.chip,
+    height: 36,
+    borderRadius: radii.m,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  brushPillText: {
-    ...typography.scale.label,
-  },
-  sizeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.xs,
-  },
-  sectionLabel: {
-    ...typography.scale.micro,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  borderChipText: {
+    fontSize: 12,
     fontWeight: '600',
   },
-  sizeOptions: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  sizeOption: {
-    paddingHorizontal: spacing.s,
-    paddingVertical: 4,
-    borderRadius: radii.s,
+  captionInput: {
+    height: 42,
+    borderRadius: radii.m,
     borderWidth: 1,
-  },
-  sizeOptionText: {
-    ...typography.scale.micro,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  borderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.m,
-  },
-  borderOptions: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  borderOption: {
     paddingHorizontal: spacing.s,
-    paddingVertical: 4,
-    borderRadius: radii.s,
-    borderWidth: 1,
+    ...typography.scale.bodyS,
   },
-  borderOptionText: {
-    ...typography.scale.micro,
-    fontSize: 10,
+  tagChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: radii.chip,
+    borderWidth: 1,
+    marginRight: 6,
+    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
+  } as any,
+  tagChipText: {
+    fontSize: 12,
     fontWeight: '600',
   },
-  saveCta: {
-    width: '100%',
+  inspectorFooter: {
+    padding: spacing.m,
+    borderTopWidth: 1,
   },
 });
