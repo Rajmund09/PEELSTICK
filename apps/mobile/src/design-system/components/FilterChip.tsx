@@ -1,25 +1,18 @@
 /**
  * FilterChip - Design System Component
- * Powers the Category Filter Rail and Vibe Chips
- * From docs/04-information-architecture.md & docs/05-ui-ux-design-system.md
+ * Apple-style pill toggle for Category rails, Vibes, and Feed filters.
  */
-
 import React from 'react';
-import {
-  TouchableOpacity,
-  Text,
-  StyleSheet,
-  ViewStyle,
-  TextStyle,
-  useColorScheme,
-} from 'react-native';
-import { colors, typography, spacing, radii } from '../tokens';
+import { Pressable, Text, StyleSheet, ViewStyle, TextStyle, Platform } from 'react-native';
+import { useTheme, typography, spacing, radii } from '../tokens';
 
 export interface FilterChipProps {
   label: string;
   selected: boolean;
   onPress: () => void;
   count?: number;
+  size?: 'sm' | 'md';
+  accent?: 'press' | 'magenta' | 'cyan';
   style?: ViewStyle;
   textStyle?: TextStyle;
 }
@@ -29,26 +22,39 @@ export const FilterChip: React.FC<FilterChipProps> = ({
   selected,
   onPress,
   count,
+  size = 'md',
+  accent = 'press',
   style,
   textStyle,
 }) => {
-  const scheme = useColorScheme();
-  const theme = scheme === 'dark' ? colors.dark : colors.light;
+  const { theme, isDark } = useTheme();
+
+  const activeBg =
+    accent === 'magenta' ? theme.magenta : accent === 'cyan' ? theme.cyan : theme.press;
+  const activeFg =
+    accent === 'press' ? (isDark ? theme.liner : '#FFFFFF') : '#FFFFFF';
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.75}
+    <Pressable
       onPress={onPress}
       accessible={true}
       accessibilityRole="tab"
       accessibilityState={{ selected }}
       accessibilityLabel={`${label}${count !== undefined ? `, ${count} items` : ''}`}
-      style={[
+      style={({ hovered, pressed }: any) => [
         styles.chip,
         {
-          backgroundColor: selected ? theme.press : 'transparent',
-          borderColor: selected ? theme.press : theme.linerDeep,
-        },
+          height: size === 'sm' ? 30 : 34,
+          paddingHorizontal: size === 'sm' ? spacing.s : spacing.m,
+          backgroundColor: selected
+            ? activeBg
+            : hovered
+              ? theme.linerAlt
+              : theme.surface,
+          borderColor: selected ? activeBg : theme.borderSubtle,
+          transform: [{ scale: pressed ? 0.96 : 1 }],
+          ...(Platform.OS === 'web' ? { cursor: 'pointer', transition: 'all 140ms ease' } : {}),
+        } as any,
         style,
       ]}
     >
@@ -56,11 +62,13 @@ export const FilterChip: React.FC<FilterChipProps> = ({
         style={[
           styles.text,
           {
-            color: selected ? (scheme === 'dark' ? theme.liner : '#FFFFFF') : theme.press,
+            color: selected ? activeFg : theme.press,
+            fontSize: size === 'sm' ? 12 : 13,
             fontWeight: selected ? '600' : '500',
           },
           textStyle,
         ]}
+        numberOfLines={1}
       >
         {label}
       </Text>
@@ -69,26 +77,20 @@ export const FilterChip: React.FC<FilterChipProps> = ({
           style={[
             styles.count,
             {
-              color: selected
-                ? scheme === 'dark'
-                  ? theme.liner
-                  : '#FFFFFF'
-                : theme.press,
-              opacity: 0.65,
+              color: selected ? activeFg : theme.inkTertiary,
+              opacity: selected ? 0.8 : 1,
             },
           ]}
         >
           {count}
         </Text>
       )}
-    </TouchableOpacity>
+    </Pressable>
   );
 };
 
 const styles = StyleSheet.create({
   chip: {
-    height: 34,
-    paddingHorizontal: spacing.m,
     borderRadius: radii.chip,
     borderWidth: 1,
     flexDirection: 'row',
@@ -98,11 +100,10 @@ const styles = StyleSheet.create({
   },
   text: {
     ...typography.scale.label,
-    fontSize: 13,
   },
   count: {
     ...typography.scale.micro,
-    marginLeft: spacing.xxs,
+    marginLeft: 5,
     fontVariant: ['tabular-nums'],
   },
 });
