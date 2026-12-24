@@ -1,6 +1,6 @@
 /**
- * PrimaryButton - Design System Component
- * Apple-grade tactile CTA with subtle press scale and process magenta accent.
+ * PrimaryButton - Duolingo-inspired tactile 3D squishy button + Matrix neon glow.
+ * Has a thick solid bottom lip that physically presses down on tap with spring bounce!
  */
 import React, { useRef } from 'react';
 import {
@@ -12,10 +12,9 @@ import {
   StyleProp,
   ViewStyle,
   TextStyle,
-  Platform,
   View,
 } from 'react-native';
-import { useTheme, typography, spacing, radii, shadows } from '../tokens';
+import { useTheme, typography, spacing, radii } from '../tokens';
 import { Icon, IconName } from './Icon';
 
 export interface PrimaryButtonProps {
@@ -23,7 +22,7 @@ export interface PrimaryButtonProps {
   onPress: () => void;
   disabled?: boolean;
   loading?: boolean;
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'matrix';
   size?: 'sm' | 'md' | 'lg';
   icon?: IconName;
   style?: StyleProp<ViewStyle>;
@@ -44,94 +43,124 @@ export const PrimaryButton: React.FC<PrimaryButtonProps> = ({
   accessibilityHint,
 }) => {
   const { theme, isDark } = useTheme();
-  const scale = useRef(new Animated.Value(1)).current;
+  const pressY = useRef(new Animated.Value(0)).current;
 
-  const animateTo = (val: number) => {
-    Animated.spring(scale, {
-      toValue: val,
-      useNativeDriver: Platform.OS !== 'web',
-      speed: 40,
-      bounciness: 4,
+  const lipDepth = size === 'sm' ? 3 : 5;
+
+  const animatePress = (toValue: number) => {
+    Animated.spring(pressY, {
+      toValue,
+      useNativeDriver: true,
+      speed: 45,
+      bounciness: 6,
     }).start();
   };
 
-  const bgColor = disabled
+  const faceBg = disabled
     ? theme.linerDeep
     : variant === 'primary'
-      ? theme.magenta
-      : variant === 'secondary'
-        ? theme.press
-        : variant === 'danger'
-          ? theme.dangerSoft
-          : theme.linerAlt;
+      ? '#FF2E97'
+      : variant === 'matrix'
+        ? '#00D97E'
+        : variant === 'secondary'
+          ? '#00B8FF'
+          : variant === 'danger'
+            ? '#FF4B4B'
+            : theme.surface;
+
+  const lipBg = disabled
+    ? '#4A524E'
+    : variant === 'primary'
+      ? '#B8005F'
+      : variant === 'matrix'
+        ? '#009E5B'
+        : variant === 'secondary'
+          ? '#007FB3'
+          : variant === 'danger'
+            ? '#C42828'
+            : isDark
+              ? '#2E3531'
+              : '#CBD2CC';
 
   const fgColor = disabled
     ? theme.inkTertiary
-    : variant === 'primary'
-      ? '#FFFFFF'
-      : variant === 'secondary'
-        ? isDark
-          ? '#0F1110'
-          : '#FFFFFF'
-        : variant === 'danger'
-          ? theme.danger
-          : theme.press;
+    : variant === 'ghost'
+      ? theme.press
+      : variant === 'matrix'
+        ? '#071A10'
+        : '#FFFFFF';
 
-  const height = size === 'sm' ? 36 : size === 'lg' ? 52 : 46;
+  const height = size === 'sm' ? 38 : size === 'lg' ? 54 : 48;
 
   return (
-    <Animated.View style={[{ transform: [{ scale }] }, style]}>
-      <Pressable
-        onPress={onPress}
-        onPressIn={() => !disabled && !loading && animateTo(0.97)}
-        onPressOut={() => animateTo(1)}
-        disabled={disabled || loading}
-        accessible={true}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityHint={accessibilityHint}
-        style={({ hovered }: any) => [
-          styles.button,
-          variant === 'primary' && !disabled && shadows.magentaGlow,
+    <View style={[{ paddingBottom: lipDepth }, style]}>
+      {/* Static 3D bottom lip */}
+      <View
+        style={[
+          styles.lipBase,
           {
+            top: lipDepth,
             height,
-            backgroundColor: bgColor,
-            opacity: hovered && !disabled ? 0.92 : 1,
-            borderWidth: variant === 'ghost' ? 1 : 0,
-            borderColor: theme.borderSubtle,
-            cursor: disabled ? 'not-allowed' : 'pointer',
-          } as any,
+            backgroundColor: lipBg,
+            borderRadius: radii.l,
+          },
         ]}
-      >
-        {loading ? (
-          <ActivityIndicator color={fgColor} size="small" />
-        ) : (
-          <View style={styles.inner}>
-            {icon && <Icon name={icon} size={size === 'sm' ? 14 : 16} color={fgColor} strokeWidth={2.2} />}
-            <Text
-              style={[
-                styles.label,
-                {
-                  color: fgColor,
-                  fontSize: size === 'sm' ? 12.5 : size === 'lg' ? 15 : 14,
-                },
-                textStyle,
-              ]}
-              numberOfLines={1}
-            >
-              {label}
-            </Text>
-          </View>
-        )}
-      </Pressable>
-    </Animated.View>
+      />
+      <Animated.View style={{ transform: [{ translateY: pressY }] }}>
+        <Pressable
+          onPress={onPress}
+          onPressIn={() => !disabled && !loading && animatePress(lipDepth - 1)}
+          onPressOut={() => animatePress(0)}
+          disabled={disabled || loading}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          accessibilityHint={accessibilityHint}
+          style={[
+            styles.button,
+            {
+              height,
+              backgroundColor: faceBg,
+              borderRadius: radii.l,
+              borderWidth: variant === 'ghost' ? 2 : 0,
+              borderColor: variant === 'ghost' ? lipBg : 'transparent',
+            },
+          ]}
+        >
+          {loading ? (
+            <ActivityIndicator color={fgColor} size="small" />
+          ) : (
+            <View style={styles.inner}>
+              {icon && <Icon name={icon} size={size === 'sm' ? 15 : 18} color={fgColor} />}
+              <Text
+                style={[
+                  styles.label,
+                  {
+                    color: fgColor,
+                    fontSize: size === 'sm' ? 12.5 : size === 'lg' ? 15.5 : 14,
+                  },
+                  textStyle,
+                ]}
+                numberOfLines={1}
+              >
+                {label.toUpperCase()}
+              </Text>
+            </View>
+          )}
+        </Pressable>
+      </Animated.View>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  lipBase: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+  },
   button: {
     paddingHorizontal: spacing.l,
-    borderRadius: radii.chip,
     justifyContent: 'center',
     alignItems: 'center',
     flexDirection: 'row',
@@ -140,11 +169,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.xs,
+    gap: 7,
   },
   label: {
     ...typography.scale.label,
+    fontWeight: '800',
+    letterSpacing: 0.6,
     textAlign: 'center',
-    letterSpacing: -0.1,
   },
 });
