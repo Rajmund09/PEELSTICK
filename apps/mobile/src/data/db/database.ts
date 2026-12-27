@@ -10,7 +10,7 @@ export interface LocalSticker {
   id: string;
   filePath: string;
   thumbPath: string;
-  imageUri?: string;
+  imageUri?: string | number;
   width: number;
   height: number;
   isAnimated: boolean;
@@ -54,7 +54,7 @@ export interface WallPost {
   authorName: string;
   authorTier: 'peeler' | 'cutter' | 'die_cutter' | 'foil';
   caption: string;
-  imageUri: string;
+  imageUri: string | number;
   subjectClass: SubjectClass;
   subjectSubtype: string;
   vibe: Vibe;
@@ -76,9 +76,9 @@ export interface LocalUserSession {
   signedInAt: string;
 }
 
-const STORAGE_STICKERS_KEY = 'peel_local_stickers_v2';
-const STORAGE_PACKS_KEY = 'peel_local_packs_v2';
-const STORAGE_WALL_KEY = 'peel_wall_posts_v2';
+const STORAGE_STICKERS_KEY = 'peel_local_stickers_v3';
+const STORAGE_PACKS_KEY = 'peel_local_packs_v3';
+const STORAGE_WALL_KEY = 'peel_wall_posts_v3';
 const STORAGE_SESSION_KEY = 'peel_session_v1';
 
 class LocalDatabaseStore {
