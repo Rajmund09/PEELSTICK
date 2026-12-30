@@ -19,7 +19,7 @@ import {
   radii,
   shadows,
 } from '../../design-system/tokens';
-import { Icon } from '../../design-system/components';
+import { Icon, resolveImageSource } from '../../design-system/components';
 import { pickImageFromGallery, captureImageFromCamera } from '../../lib/imagePicker';
 import { STICKER_ART } from '../../data/seedStickers';
 
@@ -27,7 +27,7 @@ export interface CaptureSheetProps {
   visible: boolean;
   onClose: () => void;
   onSelectImage: (
-    uri: string,
+    uri: string | number,
     source: 'camera' | 'gallery' | 'screenshot' | 'paste',
   ) => void;
   onToast?: (text: string, tone?: 'default' | 'success' | 'danger') => void;
@@ -240,9 +240,9 @@ export const CaptureSheet: React.FC<CaptureSheetProps> = ({
                 ]}
               >
                 <Image
-                  source={{ uri: s.uri }}
-                  style={{ width: 52, height: 52 }}
-                  resizeMode="contain"
+                  source={resolveImageSource(s.uri)}
+                  style={{ width: 58, height: 58, borderRadius: 12 }}
+                  resizeMode="cover"
                 />
                 <Text style={[styles.sampleName, { color: theme.press }]} numberOfLines={1}>
                   {s.label}

@@ -1,9 +1,7 @@
 /**
- * LibraryScreen - The Workshop
- * Private offline sticker library with responsive grid, instant search, sort,
- * WhatsApp-style Pack Builder (max 30), PNG download, Remix & Post to Wall.
+ * LibraryScreen - The Workshop (Pinterest-style Masonry + Apple iOS 18 polish)
  */
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -14,6 +12,8 @@ import {
   TextInput,
   Image,
   Platform,
+  KeyboardAvoidingView,
+  Share,
 } from 'react-native';
 import {
   useTheme,
@@ -28,7 +28,7 @@ import {
   StickerTile,
   PrimaryButton,
   Icon,
-  CheckerboardBackground,
+  resolveImageSource,
 } from '../../design-system/components';
 import { localDb, LocalSticker, LocalPack } from '../../data/db/database';
 import { VIBES } from '@peelstick/taxonomy';
@@ -58,7 +58,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   refreshTrigger,
 }) => {
   const { theme } = useTheme();
-  const { width, columns, horizontalPadding, maxContentWidth } = useResponsive();
+  const { width, isPhone, isTablet, horizontalPadding, maxContentWidth } = useResponsive();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedVibe, setSelectedVibe] = useState<string | null>(null);
@@ -92,17 +92,35 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     loadData();
   }, [loadData, refreshTrigger]);
 
+  // True Pinterest masonry columns (2 on phone, 3 on tablet, 4 on desktop)
+  const masonryCols = isPhone ? 2 : isTablet ? 3 : 4;
+  const gap = 14;
   const effectiveWidth = Math.min(width, maxContentWidth) - horizontalPadding * 2;
-  const gap = 12;
-  const tileSize = Math.floor((effectiveWidth - gap * (columns - 1)) / columns);
+  const colWidth = Math.floor((effectiveWidth - gap * (masonryCols - 1)) / masonryCols);
+
+  const columnsData = useMemo(() => {
+    const cols: LocalSticker[][] = Array.from({ length: masonryCols }, () => []);
+    stickers.forEach((stk, idx) => {
+      cols[idx % masonryCols]!.push(stk);
+    });
+    return cols;
+  }, [stickers, masonryCols]);
+
+  // Varied Pinterest aspect heights per card for editorial feel
+  const heightForIndex = (id: string, idx: number) => {
+    const seed = id.charCodeAt(id.length - 1) + idx * 3;
+    const ratios = [1.05, 1.28, 1.15, 0.96, 1.24, 1.08];
+    const ratio = ratios[seed % ratios.length] ?? 1.1;
+    return Math.round(colWidth * ratio);
+  };
 
   const countForCategory = (catId: string) =>
     catId === 'all'
       ? allStickers.length
       : allStickers.filter(s => s.classification?.subjectClass === catId).length;
 
-  const handleDownload = (stk: LocalSticker) => {
-    if (Platform.OS === 'web' && typeof document !== 'undefined' && stk.imageUri) {
+  const handleDownload = async (stk: LocalSticker) => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && typeof stk.imageUri === 'string') {
       const a = document.createElement('a');
       a.href = stk.imageUri;
       const slug = stk.altText.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'peel-sticker';
@@ -110,9 +128,15 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      onToast('Downloaded 512×512 transparent sticker!', 'success');
-    } else {
-      onToast('Sticker exported to device share sheet!', 'success');
+      onToast('Downloaded 512×512 sticker!', 'success');
+      return;
+    }
+    try {
+      await Share.share({
+        message: `Check out my Peel sticker: ${stk.altText}`,
+      });
+    } catch {
+      onToast(`Saved "${stk.altText}" for sharing!`, 'success');
     }
   };
 
@@ -120,13 +144,17 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
       try {
         await navigator.clipboard.writeText(stk.altText);
-        onToast('Copied sticker details to clipboard!', 'success');
+        onToast('Copied sticker details!', 'success');
         return;
       } catch {
         // fallback below
       }
     }
-    onToast(`Ready to share "${stk.altText}"!`, 'success');
+    try {
+      await Share.share({ message: stk.altText });
+    } catch {
+      onToast('Ready to share!', 'success');
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -154,7 +182,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       const added = await localDb.addStickerToPack(pack.id, sticker.id);
       await loadData();
       onToast(
-        added ? `Added to "${pack.name}"` : `Already inside "${pack.name}"`,
+        added ? `Added to "${pack.name}"` : `Already in "${pack.name}"`,
         added ? 'success' : 'default',
       );
     } catch (e: any) {
@@ -188,30 +216,28 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         },
       ]}
       showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
     >
-      {/* Top Toolbar: Search + Sort */}
+      {/* Search + Sort Toolbar */}
       <View style={styles.toolbar}>
         <View
           style={[
             styles.searchBox,
             shadows.sm,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.borderSubtle,
-            },
+            { backgroundColor: theme.surface, borderColor: theme.borderSubtle },
           ]}
         >
-          <Icon name="search" size={16} color={theme.inkTertiary} />
+          <Icon name="search" size={17} color={theme.inkTertiary} />
           <TextInput
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder="Search stickers, vibes, subjects…"
+            placeholder="Search stickers, vibes, moods…"
             placeholderTextColor={theme.inkTertiary}
             style={[styles.searchInput, { color: theme.press }]}
           />
           {searchQuery.length > 0 && (
-            <Pressable onPress={() => setSearchQuery('')}>
-              <Icon name="close" size={15} color={theme.inkTertiary} />
+            <Pressable onPress={() => setSearchQuery('')} hitSlop={8}>
+              <Icon name="close" size={16} color={theme.inkTertiary} />
             </Pressable>
           )}
         </View>
@@ -245,18 +271,21 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </View>
       </View>
 
-      {/* Sticker Packs Shelf */}
+      {/* Sticker Packs Carousel */}
       <View style={styles.sectionHeader}>
         <View style={styles.sectionTitleRow}>
-          <Icon name="pack" size={16} color={theme.cyan} />
+          <Icon name="pack" size={17} color={theme.cyan} />
           <Text style={[styles.sectionTitle, { color: theme.press }]}>Sticker Packs</Text>
           <Text style={[styles.sectionCount, { color: theme.inkTertiary }]}>{packs.length}</Text>
         </View>
         <Pressable
           onPress={() => setCreatePackVisible(true)}
-          style={[styles.newPackBtn, { backgroundColor: theme.surface, borderColor: theme.borderSubtle }]}
+          style={[
+            styles.newPackBtn,
+            { backgroundColor: theme.magentaSoft, borderColor: `${theme.magenta}33` },
+          ]}
         >
-          <Icon name="plus" size={13} color={theme.magenta} strokeWidth={2.4} />
+          <Icon name="plus" size={14} color={theme.magenta} />
           <Text style={[styles.newPackText, { color: theme.magenta }]}>New Pack</Text>
         </Pressable>
       </View>
@@ -276,13 +305,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             <Pressable
               key={pack.id}
               onPress={() => setActivePack(pack)}
-              style={({ hovered, pressed }: any) => [
+              style={({ pressed }: any) => [
                 styles.packCard,
                 shadows.sm,
                 {
                   backgroundColor: theme.surface,
-                  borderColor: hovered ? theme.cyan : theme.borderSubtle,
-                  transform: [{ scale: pressed ? 0.98 : 1 }],
+                  borderColor: theme.borderSubtle,
+                  transform: [{ scale: pressed ? 0.97 : 1 }],
                 },
               ]}
             >
@@ -296,19 +325,28 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                         {
                           backgroundColor: theme.linerAlt,
                           borderColor: theme.surface,
-                          marginLeft: idx === 0 ? 0 : -12,
+                          marginLeft: idx === 0 ? 0 : -14,
                           zIndex: 3 - idx,
                         },
                       ]}
                     >
-                      {s.imageUri ? (
-                        <Image source={{ uri: s.imageUri }} style={{ width: 28, height: 28 }} resizeMode="contain" />
-                      ) : null}
+                      {s.imageUri && (
+                        <Image
+                          source={resolveImageSource(s.imageUri)}
+                          style={{ width: '100%', height: '100%' }}
+                          resizeMode="cover"
+                        />
+                      )}
                     </View>
                   ))
                 ) : (
-                  <View style={[styles.packThumbCircle, { backgroundColor: theme.linerAlt, borderColor: theme.surface }]}>
-                    <Icon name="pack" size={14} color={theme.inkTertiary} />
+                  <View
+                    style={[
+                      styles.packThumbCircle,
+                      { backgroundColor: theme.linerAlt, borderColor: theme.surface },
+                    ]}
+                  >
+                    <Icon name="pack" size={16} color={theme.inkTertiary} />
                   </View>
                 )}
               </View>
@@ -326,25 +364,20 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         })}
       </ScrollView>
 
-      {/* Category Filter Rail */}
+      {/* Filter Pills */}
       <View style={[styles.sectionHeader, { marginTop: spacing.l }]}>
         <View style={styles.sectionTitleRow}>
-          <Icon name="grid" size={16} color={theme.press} />
-          <Text style={[styles.sectionTitle, { color: theme.press }]}>All Stickers</Text>
-          <Text style={[styles.sectionCount, { color: theme.inkTertiary }]}>
-            {stickers.length}
-          </Text>
+          <Icon name="grid" size={17} color={theme.press} />
+          <Text style={[styles.sectionTitle, { color: theme.press }]}>Workshop</Text>
+          <Text style={[styles.sectionCount, { color: theme.inkTertiary }]}>{stickers.length}</Text>
         </View>
-        <Text style={[styles.offlineBadge, { color: theme.success, backgroundColor: theme.successSoft }]}>
-          On-device
-        </Text>
+        <View style={[styles.offlinePill, { backgroundColor: theme.successSoft }]}>
+          <View style={[styles.liveDot, { backgroundColor: theme.success }]} />
+          <Text style={[styles.offlineText, { color: theme.success }]}>On-device</Text>
+        </View>
       </View>
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterRail}
-      >
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
         {CATEGORIES.map(cat => (
           <FilterChip
             key={cat.id}
@@ -356,12 +389,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         ))}
       </ScrollView>
 
-      {/* Vibe Sub-Rail */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={[styles.filterRail, { marginTop: 8, marginBottom: spacing.m }]}
-      >
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: spacing.m }}>
         <FilterChip
           label="All vibes"
           size="sm"
@@ -381,7 +409,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         ))}
       </ScrollView>
 
-      {/* Responsive Grid or Empty State */}
+      {/* Pinterest Masonry Grid */}
       {stickers.length === 0 ? (
         <View
           style={[
@@ -390,7 +418,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           ]}
         >
           <View style={[styles.emptyIconCircle, { backgroundColor: theme.magentaSoft }]}>
-            <Icon name="sparkles" size={26} color={theme.magenta} />
+            <Icon name="sparkles" size={28} color={theme.magenta} />
           </View>
           <Text style={[styles.emptyTitle, { color: theme.press }]}>
             {selectedCategory === 'all' && !searchQuery
@@ -399,8 +427,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </Text>
           <Text style={[styles.emptySubtitle, { color: theme.inkSecondary }]}>
             {selectedCategory === 'all' && !searchQuery
-              ? 'Drop a photo, snap a subject, or paste from your clipboard to peel your first die-cut sticker.'
-              : 'Try clearing your filters or search query to see your full Workshop.'}
+              ? 'Pick a photo or tap + to peel your first glossy die-cut sticker.'
+              : 'Clear your filters to see your full Workshop collection.'}
           </Text>
           <PrimaryButton
             label={selectedCategory === 'all' && !searchQuery ? 'Peel a Sticker' : 'Clear Filters'}
@@ -418,253 +446,252 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           />
         </View>
       ) : (
-        <View style={[styles.grid, { gap }]}>
-          {stickers.map(item => (
-            <StickerTile
-              key={item.id}
-              sticker={item}
-              size={tileSize}
-              onPress={stk => {
-                setShowPostForm(false);
-                setPostCaption(stk.altText);
-                setSelectedSticker(stk);
-              }}
-              onLongPress={stk => {
-                setShowPostForm(false);
-                setPostCaption(stk.altText);
-                setSelectedSticker(stk);
-              }}
-            />
+        <View style={[styles.masonryRow, { gap }]}>
+          {columnsData.map((col, colIdx) => (
+            <View key={colIdx} style={{ width: colWidth, gap }}>
+              {col.map((item, idx) => (
+                <StickerTile
+                  key={item.id}
+                  sticker={item}
+                  width={colWidth}
+                  height={heightForIndex(item.id, idx + colIdx)}
+                  onPress={stk => {
+                    setShowPostForm(false);
+                    setPostCaption(stk.altText);
+                    setSelectedSticker(stk);
+                  }}
+                />
+              ))}
+            </View>
           ))}
         </View>
       )}
 
-      {/* Sticker Detail Action Modal */}
+      {/* Sticker Detail Modal */}
       <Modal
         visible={selectedSticker !== null}
         transparent
         animationType="fade"
         onRequestClose={() => setSelectedSticker(null)}
       >
-        <Pressable
-          style={[styles.modalOverlay, { backgroundColor: theme.overlay }]}
-          onPress={() => setSelectedSticker(null)}
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <Pressable
-            style={[
-              styles.detailCard,
-              shadows.lg,
-              {
-                backgroundColor: theme.surfaceElevated,
-                borderColor: theme.borderSubtle,
-              },
-            ]}
-            onPress={e => e.stopPropagation()}
+            style={[styles.modalOverlay, { backgroundColor: theme.overlay }]}
+            onPress={() => setSelectedSticker(null)}
           >
-            <View style={styles.detailHeader}>
-              <Text style={[styles.detailTitle, { color: theme.press }]} numberOfLines={1}>
-                {selectedSticker?.altText}
-              </Text>
-              <Pressable
-                onPress={() => setSelectedSticker(null)}
-                style={[styles.closeCircle, { backgroundColor: theme.linerAlt }]}
-              >
-                <Icon name="close" size={16} color={theme.press} />
-              </Pressable>
-            </View>
+            <Pressable
+              style={[
+                styles.detailCard,
+                shadows.lg,
+                { backgroundColor: theme.surfaceElevated, borderColor: theme.borderSubtle },
+              ]}
+              onPress={e => e.stopPropagation()}
+            >
+              <View style={styles.detailHeader}>
+                <Text style={[styles.detailTitle, { color: theme.press }]} numberOfLines={1}>
+                  {selectedSticker?.altText}
+                </Text>
+                <Pressable
+                  onPress={() => setSelectedSticker(null)}
+                  style={[styles.closeCircle, { backgroundColor: theme.linerAlt }]}
+                >
+                  <Icon name="close" size={18} color={theme.press} />
+                </Pressable>
+              </View>
 
-            {selectedSticker && (
-              <ScrollView showsVerticalScrollIndicator={false}>
-                <View style={[styles.detailPreview, { borderColor: theme.borderSubtle }]}>
-                  <CheckerboardBackground cellSize={14} />
-                  {selectedSticker.imageUri && (
-                    <Image
-                      source={{ uri: selectedSticker.imageUri }}
-                      style={{ width: 170, height: 170, zIndex: 2 }}
-                      resizeMode="contain"
-                    />
-                  )}
-                </View>
+              {selectedSticker && (
+                <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                  <View style={[styles.detailPreview, { borderColor: theme.borderSubtle }]}>
+                    {selectedSticker.imageUri && (
+                      <Image
+                        source={resolveImageSource(selectedSticker.imageUri)}
+                        style={{ width: '100%', height: '100%' }}
+                        resizeMode="cover"
+                      />
+                    )}
+                  </View>
 
-                {/* Metadata pills */}
-                <View style={styles.metaPills}>
-                  {selectedSticker.classification && (
-                    <>
-                      <View style={[styles.metaPill, { backgroundColor: theme.linerAlt }]}>
-                        <Text style={[styles.metaPillText, { color: theme.press }]}>
-                          {selectedSticker.classification.subjectClass} ·{' '}
-                          {selectedSticker.classification.subjectSubtype}
-                        </Text>
-                      </View>
-                      {selectedSticker.classification.vibe && (
-                        <View style={[styles.metaPill, { backgroundColor: theme.magentaSoft }]}>
-                          <Text style={[styles.metaPillText, { color: theme.magenta }]}>
-                            {selectedSticker.classification.vibe}
+                  <View style={styles.metaPills}>
+                    {selectedSticker.classification && (
+                      <>
+                        <View style={[styles.metaPill, { backgroundColor: theme.linerAlt }]}>
+                          <Text style={[styles.metaPillText, { color: theme.press }]}>
+                            {selectedSticker.classification.subjectClass} ·{' '}
+                            {selectedSticker.classification.subjectSubtype}
                           </Text>
                         </View>
-                      )}
-                      {selectedSticker.classification.intent && (
-                        <View style={[styles.metaPill, { backgroundColor: theme.cyanSoft }]}>
-                          <Text style={[styles.metaPillText, { color: theme.cyan }]}>
-                            {selectedSticker.classification.intent}
-                          </Text>
-                        </View>
-                      )}
-                    </>
-                  )}
-                </View>
+                        {selectedSticker.classification.vibe && (
+                          <View style={[styles.metaPill, { backgroundColor: theme.magentaSoft }]}>
+                            <Text style={[styles.metaPillText, { color: theme.magenta }]}>
+                              {selectedSticker.classification.vibe}
+                            </Text>
+                          </View>
+                        )}
+                        {selectedSticker.classification.intent && (
+                          <View style={[styles.metaPill, { backgroundColor: theme.cyanSoft }]}>
+                            <Text style={[styles.metaPillText, { color: theme.cyan }]}>
+                              {selectedSticker.classification.intent}
+                            </Text>
+                          </View>
+                        )}
+                      </>
+                    )}
+                  </View>
 
-                {selectedSticker.remixedFrom && (
-                  <Text style={[styles.lineageText, { color: theme.inkSecondary }]}>
-                    Credit: Collected / remixed from @{selectedSticker.remixedFrom.authorHandle}
-                  </Text>
-                )}
-
-                {showPostForm ? (
-                  <View style={[styles.postForm, { backgroundColor: theme.linerAlt, borderColor: theme.borderSubtle }]}>
-                    <Text style={[styles.smallSectionLabel, { color: theme.inkSecondary }]}>
-                      POST TO THE WALL
-                    </Text>
-                    <TextInput
-                      value={postCaption}
-                      onChangeText={setPostCaption}
-                      placeholder="Write a punchy caption…"
-                      placeholderTextColor={theme.inkTertiary}
-                      maxLength={140}
+                  {showPostForm ? (
+                    <View
                       style={[
-                        styles.formInput,
-                        { backgroundColor: theme.surface, color: theme.press, borderColor: theme.borderSubtle },
+                        styles.postForm,
+                        { backgroundColor: theme.linerAlt, borderColor: theme.borderSubtle },
                       ]}
-                    />
-                    <Pressable
-                      onPress={() => setEnterDrop(!enterDrop)}
-                      style={styles.dropToggle}
                     >
-                      <View
+                      <Text style={[styles.smallSectionLabel, { color: theme.inkSecondary }]}>
+                        POST TO THE WALL
+                      </Text>
+                      <TextInput
+                        value={postCaption}
+                        onChangeText={setPostCaption}
+                        placeholder="Write a punchy caption…"
+                        placeholderTextColor={theme.inkTertiary}
+                        maxLength={140}
                         style={[
-                          styles.checkbox,
+                          styles.formInput,
                           {
-                            backgroundColor: enterDrop ? theme.yellow : 'transparent',
-                            borderColor: enterDrop ? theme.yellow : theme.borderStrong,
+                            backgroundColor: theme.surface,
+                            color: theme.press,
+                            borderColor: theme.borderSubtle,
                           },
                         ]}
-                      >
-                        {enterDrop && <Icon name="check" size={12} color={theme.yellowInk} strokeWidth={3} />}
-                      </View>
-                      <Text style={[styles.dropToggleText, { color: theme.press }]}>
-                        Enter Weekly Drop #38 (“Chaotic Pets & Reactions”)
-                      </Text>
-                    </Pressable>
-                    <View style={styles.formBtnRow}>
-                      <PrimaryButton
-                        label="Cancel"
-                        variant="ghost"
-                        size="sm"
-                        onPress={() => setShowPostForm(false)}
-                        style={{ flex: 1 }}
                       />
-                      <PrimaryButton
-                        label="Publish Now"
-                        icon="send"
-                        size="sm"
-                        onPress={handlePublishToWall}
-                        style={{ flex: 1.4 }}
-                      />
-                    </View>
-                  </View>
-                ) : (
-                  <View style={styles.actionStack}>
-                    <PrimaryButton
-                      label="Post to The Wall"
-                      icon="wall"
-                      onPress={() => setShowPostForm(true)}
-                    />
-                    <View style={styles.actionGrid}>
-                      <PrimaryButton
-                        label="Download PNG"
-                        icon="download"
-                        variant="secondary"
-                        size="sm"
-                        onPress={() => handleDownload(selectedSticker)}
-                        style={{ flex: 1 }}
-                      />
-                      <PrimaryButton
-                        label="Edit / Remix"
-                        icon="wand"
-                        variant="ghost"
-                        size="sm"
-                        onPress={() => {
-                          const stk = selectedSticker;
-                          setSelectedSticker(null);
-                          onEditSticker(stk);
-                        }}
-                        style={{ flex: 1 }}
-                      />
-                    </View>
-
-                    {/* Quick Add to Pack */}
-                    {packs.length > 0 && (
-                      <View style={{ marginTop: 4 }}>
-                        <Text style={[styles.smallSectionLabel, { color: theme.inkTertiary, marginBottom: 6 }]}>
-                          ADD TO PACK
-                        </Text>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                          {packs.map(p => (
-                            <Pressable
-                              key={p.id}
-                              onPress={() => handleAddToPack(p, selectedSticker)}
-                              style={[
-                                styles.addPackPill,
-                                {
-                                  backgroundColor: p.stickerIds.includes(selectedSticker.id)
-                                    ? theme.cyanSoft
-                                    : theme.linerAlt,
-                                  borderColor: p.stickerIds.includes(selectedSticker.id)
-                                    ? theme.cyan
-                                    : theme.borderSubtle,
-                                },
-                              ]}
-                            >
-                              <Icon
-                                name={p.stickerIds.includes(selectedSticker.id) ? 'check' : 'plus'}
-                                size={12}
-                                color={p.stickerIds.includes(selectedSticker.id) ? theme.cyan : theme.press}
-                              />
-                              <Text style={[styles.addPackPillText, { color: theme.press }]}>
-                                {p.name}
-                              </Text>
-                            </Pressable>
-                          ))}
-                        </ScrollView>
-                      </View>
-                    )}
-
-                    <View style={styles.bottomUtilityRow}>
-                      <Pressable
-                        onPress={() => handleCopyShare(selectedSticker)}
-                        style={styles.utilityLink}
-                      >
-                        <Icon name="copy" size={14} color={theme.inkSecondary} />
-                        <Text style={[styles.utilityLinkText, { color: theme.inkSecondary }]}>
-                          Copy Share Info
+                      <Pressable onPress={() => setEnterDrop(!enterDrop)} style={styles.dropToggle}>
+                        <View
+                          style={[
+                            styles.checkbox,
+                            {
+                              backgroundColor: enterDrop ? theme.yellow : 'transparent',
+                              borderColor: enterDrop ? theme.yellow : theme.borderStrong,
+                            },
+                          ]}
+                        >
+                          {enterDrop && <Icon name="check" size={13} color={theme.yellowInk} />}
+                        </View>
+                        <Text style={[styles.dropToggleText, { color: theme.press }]}>
+                          Enter Weekly Drop #38
                         </Text>
                       </Pressable>
-                      <Pressable
-                        onPress={() => handleDelete(selectedSticker.id)}
-                        style={styles.utilityLink}
-                      >
-                        <Icon name="trash" size={14} color={theme.danger} />
-                        <Text style={[styles.utilityLinkText, { color: theme.danger }]}>
-                          Delete
-                        </Text>
-                      </Pressable>
+                      <View style={styles.formBtnRow}>
+                        <PrimaryButton
+                          label="Cancel"
+                          variant="ghost"
+                          size="sm"
+                          onPress={() => setShowPostForm(false)}
+                          style={{ flex: 1 }}
+                        />
+                        <PrimaryButton
+                          label="Publish Now"
+                          icon="send"
+                          size="sm"
+                          onPress={handlePublishToWall}
+                          style={{ flex: 1.4 }}
+                        />
+                      </View>
                     </View>
-                  </View>
-                )}
-              </ScrollView>
-            )}
+                  ) : (
+                    <View style={styles.actionStack}>
+                      <PrimaryButton
+                        label="Post to The Wall"
+                        icon="wall"
+                        onPress={() => setShowPostForm(true)}
+                      />
+                      <View style={styles.actionGrid}>
+                        <PrimaryButton
+                          label="Share / Save"
+                          icon="download"
+                          variant="secondary"
+                          size="sm"
+                          onPress={() => handleDownload(selectedSticker)}
+                          style={{ flex: 1 }}
+                        />
+                        <PrimaryButton
+                          label="Edit / Remix"
+                          icon="wand"
+                          variant="ghost"
+                          size="sm"
+                          onPress={() => {
+                            const stk = selectedSticker;
+                            setSelectedSticker(null);
+                            onEditSticker(stk);
+                          }}
+                          style={{ flex: 1 }}
+                        />
+                      </View>
+
+                      {packs.length > 0 && (
+                        <View style={{ marginTop: 4 }}>
+                          <Text style={[styles.smallSectionLabel, { color: theme.inkTertiary, marginBottom: 6 }]}>
+                            ADD TO PACK
+                          </Text>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                            {packs.map(p => (
+                              <Pressable
+                                key={p.id}
+                                onPress={() => handleAddToPack(p, selectedSticker)}
+                                style={[
+                                  styles.addPackPill,
+                                  {
+                                    backgroundColor: p.stickerIds.includes(selectedSticker.id)
+                                      ? theme.cyanSoft
+                                      : theme.linerAlt,
+                                    borderColor: p.stickerIds.includes(selectedSticker.id)
+                                      ? theme.cyan
+                                      : theme.borderSubtle,
+                                  },
+                                ]}
+                              >
+                                <Icon
+                                  name={p.stickerIds.includes(selectedSticker.id) ? 'check' : 'plus'}
+                                  size={13}
+                                  color={p.stickerIds.includes(selectedSticker.id) ? theme.cyan : theme.press}
+                                />
+                                <Text style={[styles.addPackPillText, { color: theme.press }]}>
+                                  {p.name}
+                                </Text>
+                              </Pressable>
+                            ))}
+                          </ScrollView>
+                        </View>
+                      )}
+
+                      <View style={styles.bottomUtilityRow}>
+                        <Pressable
+                          onPress={() => handleCopyShare(selectedSticker)}
+                          style={styles.utilityLink}
+                        >
+                          <Icon name="copy" size={15} color={theme.inkSecondary} />
+                          <Text style={[styles.utilityLinkText, { color: theme.inkSecondary }]}>
+                            Share Info
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => handleDelete(selectedSticker.id)}
+                          style={styles.utilityLink}
+                        >
+                          <Icon name="trash" size={15} color={theme.danger} />
+                          <Text style={[styles.utilityLinkText, { color: theme.danger }]}>
+                            Delete
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  )}
+                </ScrollView>
+              )}
+            </Pressable>
           </Pressable>
-        </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Pack Detail Modal */}
@@ -699,7 +726,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 onPress={() => setActivePack(null)}
                 style={[styles.closeCircle, { backgroundColor: theme.linerAlt }]}
               >
-                <Icon name="close" size={16} color={theme.press} />
+                <Icon name="close" size={18} color={theme.press} />
               </Pressable>
             </View>
 
@@ -717,18 +744,23 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                       ]}
                     >
                       {s.imageUri && (
-                        <Image source={{ uri: s.imageUri }} style={{ width: 64, height: 64 }} resizeMode="contain" />
+                        <Image
+                          source={resolveImageSource(s.imageUri)}
+                          style={{ width: '100%', height: '100%', borderRadius: radii.m }}
+                          resizeMode="cover"
+                        />
                       )}
                       <Pressable
                         onPress={async () => {
                           await localDb.removeStickerFromPack(activePack.id, id);
                           await loadData();
-                          const updated = (await localDb.getPacks()).find(p => p.id === activePack.id) || null;
+                          const updated =
+                            (await localDb.getPacks()).find(p => p.id === activePack.id) || null;
                           setActivePack(updated);
                         }}
                         style={[styles.removeBadge, { backgroundColor: theme.danger }]}
                       >
-                        <Icon name="close" size={10} color="#FFFFFF" strokeWidth={2.8} />
+                        <Icon name="close" size={11} color="#FFFFFF" />
                       </Pressable>
                     </View>
                   );
@@ -755,7 +787,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 icon="share"
                 size="sm"
                 onPress={() => {
-                  onToast(`Pack "${activePack?.name}" ready for WhatsApp & Telegram!`, 'success');
+                  onToast(`Pack "${activePack?.name}" ready for WhatsApp!`, 'success');
                   setActivePack(null);
                 }}
                 style={{ flex: 1.4 }}
@@ -772,53 +804,62 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         animationType="fade"
         onRequestClose={() => setCreatePackVisible(false)}
       >
-        <Pressable
-          style={[styles.modalOverlay, { backgroundColor: theme.overlay }]}
-          onPress={() => setCreatePackVisible(false)}
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <Pressable
-            style={[
-              styles.detailCard,
-              shadows.lg,
-              { backgroundColor: theme.surfaceElevated, borderColor: theme.borderSubtle, maxWidth: 400 },
-            ]}
-            onPress={e => e.stopPropagation()}
+            style={[styles.modalOverlay, { backgroundColor: theme.overlay }]}
+            onPress={() => setCreatePackVisible(false)}
           >
-            <Text style={[styles.detailTitle, { color: theme.press, marginBottom: 4 }]}>
-              Create Sticker Pack
-            </Text>
-            <Text style={[styles.packMeta, { color: theme.inkSecondary, marginBottom: spacing.m }]}>
-              Bundle up to 30 stickers for one-tap WhatsApp & Telegram export.
-            </Text>
-            <TextInput
-              value={newPackName}
-              onChangeText={setNewPackName}
-              placeholder="e.g. Weekend Memes"
-              placeholderTextColor={theme.inkTertiary}
-              maxLength={30}
+            <Pressable
               style={[
-                styles.formInput,
-                { backgroundColor: theme.linerAlt, color: theme.press, borderColor: theme.borderSubtle },
+                styles.detailCard,
+                shadows.lg,
+                { backgroundColor: theme.surfaceElevated, borderColor: theme.borderSubtle, maxWidth: 400 },
               ]}
-            />
-            <View style={styles.formBtnRow}>
-              <PrimaryButton
-                label="Cancel"
-                variant="ghost"
-                size="sm"
-                onPress={() => setCreatePackVisible(false)}
-                style={{ flex: 1 }}
+              onPress={e => e.stopPropagation()}
+            >
+              <Text style={[styles.detailTitle, { color: theme.press, marginBottom: 4 }]}>
+                Create Sticker Pack
+              </Text>
+              <Text style={[styles.packMeta, { color: theme.inkSecondary, marginBottom: spacing.m }]}>
+                Bundle up to 30 stickers for one-tap WhatsApp & Telegram export.
+              </Text>
+              <TextInput
+                value={newPackName}
+                onChangeText={setNewPackName}
+                placeholder="e.g. Weekend Memes"
+                placeholderTextColor={theme.inkTertiary}
+                maxLength={30}
+                style={[
+                  styles.formInput,
+                  {
+                    backgroundColor: theme.linerAlt,
+                    color: theme.press,
+                    borderColor: theme.borderSubtle,
+                  },
+                ]}
               />
-              <PrimaryButton
-                label="Create Pack"
-                icon="plus"
-                size="sm"
-                onPress={handleCreatePack}
-                style={{ flex: 1.3 }}
-              />
-            </View>
+              <View style={styles.formBtnRow}>
+                <PrimaryButton
+                  label="Cancel"
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => setCreatePackVisible(false)}
+                  style={{ flex: 1 }}
+                />
+                <PrimaryButton
+                  label="Create Pack"
+                  icon="plus"
+                  size="sm"
+                  onPress={handleCreatePack}
+                  style={{ flex: 1.3 }}
+                />
+              </View>
+            </Pressable>
           </Pressable>
-        </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
     </ScrollView>
   );
@@ -827,20 +868,20 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 const styles = StyleSheet.create({
   container: { flex: 1 },
   scrollContent: {
-    paddingTop: spacing.m,
-    paddingBottom: 110,
+    paddingTop: spacing.s,
+    paddingBottom: 120,
   },
   toolbar: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.s,
-    marginBottom: spacing.l,
+    marginBottom: spacing.m,
   },
   searchBox: {
     flex: 1,
-    minWidth: 220,
-    height: 42,
+    minWidth: 210,
+    height: 44,
     borderRadius: radii.chip,
     borderWidth: 1,
     flexDirection: 'row',
@@ -852,23 +893,19 @@ const styles = StyleSheet.create({
     flex: 1,
     height: '100%',
     ...typography.scale.bodyS,
-    ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}),
-  } as any,
+  },
   sortSegment: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(125,135,130,0.12)',
+    backgroundColor: 'rgba(125,135,130,0.14)',
     borderRadius: radii.chip,
     padding: 3,
   },
   sortBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
     borderRadius: radii.chip,
-    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
-  } as any,
-  sortBtnText: {
-    fontSize: 12,
   },
+  sortBtnText: { fontSize: 12 },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -882,7 +919,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...typography.scale.title,
-    fontSize: 17,
+    fontSize: 17.5,
   },
   sectionCount: {
     ...typography.scale.label,
@@ -896,63 +933,42 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: radii.chip,
     borderWidth: 1,
-    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
-  } as any,
-  newPackText: {
-    fontSize: 12.5,
-    fontWeight: '600',
   },
-  packsRail: {
-    gap: spacing.s,
-    paddingBottom: 4,
-  },
+  newPackText: { fontSize: 12.5, fontWeight: '700' },
+  packsRail: { paddingBottom: 4 },
   packCard: {
-    width: 248,
+    width: 246,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    padding: 12,
-    borderRadius: radii.l,
+    padding: 10,
+    borderRadius: radii.xl,
     borderWidth: 1,
     marginRight: spacing.s,
-    ...(Platform.OS === 'web' ? { cursor: 'pointer', transition: 'border-color 140ms ease' } : {}),
-  } as any,
-  packThumbs: {
-    flexDirection: 'row',
-    alignItems: 'center',
   },
+  packThumbs: { flexDirection: 'row', alignItems: 'center' },
   packThumbCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  packName: {
-    ...typography.scale.label,
-    fontSize: 14,
-  },
-  packMeta: {
-    fontSize: 11.5,
-    marginTop: 1,
-  },
-  offlineBadge: {
-    fontSize: 11,
-    fontWeight: '700',
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: radii.chip,
-    overflow: 'hidden',
-  },
-  filterRail: {
-    paddingVertical: 2,
-  },
-  grid: {
+  packName: { ...typography.scale.label, fontSize: 14 },
+  packMeta: { fontSize: 11.5, marginTop: 1 },
+  offlinePill: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radii.chip,
   },
+  liveDot: { width: 6, height: 6, borderRadius: 3 },
+  offlineText: { fontSize: 11, fontWeight: '700' },
+  masonryRow: { flexDirection: 'row', alignItems: 'flex-start' },
   emptyCard: {
     borderRadius: radii.xl,
     borderWidth: 1,
@@ -961,21 +977,18 @@ const styles = StyleSheet.create({
     marginTop: spacing.m,
   },
   emptyIconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.m,
   },
-  emptyTitle: {
-    ...typography.scale.displayM,
-    textAlign: 'center',
-  },
+  emptyTitle: { ...typography.scale.displayM, textAlign: 'center' },
   emptySubtitle: {
     ...typography.scale.bodyS,
     textAlign: 'center',
-    maxWidth: 360,
+    maxWidth: 340,
     marginTop: spacing.xs,
   },
   modalOverlay: {
@@ -986,9 +999,9 @@ const styles = StyleSheet.create({
   },
   detailCard: {
     width: '100%',
-    maxWidth: 460,
-    maxHeight: '90%',
-    borderRadius: radii.xl,
+    maxWidth: 440,
+    maxHeight: '88%',
+    borderRadius: radii.xxl,
     borderWidth: 1,
     padding: spacing.m,
   },
@@ -997,27 +1010,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    marginBottom: spacing.m,
+    marginBottom: spacing.s,
   },
-  detailTitle: {
-    ...typography.scale.title,
-    flex: 1,
-  },
+  detailTitle: { ...typography.scale.title, flex: 1 },
   closeCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
-    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
-  } as any,
+  },
   detailPreview: {
-    height: 210,
-    borderRadius: radii.l,
+    height: 240,
+    borderRadius: radii.xl,
     borderWidth: 1,
     overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
     marginBottom: spacing.m,
   },
   metaPills: {
@@ -1026,123 +1033,65 @@ const styles = StyleSheet.create({
     gap: 6,
     marginBottom: spacing.s,
   },
-  metaPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radii.chip,
-  },
-  metaPillText: {
-    fontSize: 11.5,
-    fontWeight: '600',
-  },
-  lineageText: {
-    fontSize: 12,
-    marginBottom: spacing.m,
-  },
-  actionStack: {
-    gap: spacing.xs,
-  },
-  actionGrid: {
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  smallSectionLabel: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    letterSpacing: 0.7,
-  },
+  metaPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: radii.chip },
+  metaPillText: { fontSize: 11.5, fontWeight: '600' },
+  actionStack: { gap: spacing.xs },
+  actionGrid: { flexDirection: 'row', gap: spacing.xs },
+  smallSectionLabel: { fontSize: 10.5, fontWeight: '700', letterSpacing: 0.7 },
   addPackPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: radii.chip,
     borderWidth: 1,
     marginRight: 6,
-    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
-  } as any,
-  addPackPillText: {
-    fontSize: 12,
-    fontWeight: '600',
   },
+  addPackPillText: { fontSize: 12, fontWeight: '600' },
   bottomUtilityRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginTop: spacing.s,
     paddingTop: spacing.s,
   },
-  utilityLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingVertical: 4,
-    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
-  } as any,
-  utilityLinkText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-  },
-  postForm: {
-    borderRadius: radii.l,
-    borderWidth: 1,
-    padding: spacing.s,
-    gap: spacing.s,
-  },
+  utilityLink: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 4 },
+  utilityLinkText: { fontSize: 12.5, fontWeight: '600' },
+  postForm: { borderRadius: radii.l, borderWidth: 1, padding: spacing.s, gap: spacing.s },
   formInput: {
-    height: 42,
+    height: 44,
     borderRadius: radii.m,
     borderWidth: 1,
     paddingHorizontal: spacing.s,
     ...typography.scale.bodyS,
   },
-  dropToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
-  } as any,
+  dropToggle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   checkbox: {
-    width: 18,
-    height: 18,
-    borderRadius: 5,
+    width: 20,
+    height: 20,
+    borderRadius: 6,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dropToggleText: {
-    fontSize: 12.5,
-    flex: 1,
-  },
-  formBtnRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 4,
-  },
-  packModalGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    paddingVertical: 4,
-  },
+  dropToggleText: { fontSize: 13, fontWeight: '500' },
+  formBtnRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  packModalGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingVertical: 4 },
   packModalTile: {
     width: 82,
     height: 82,
     borderRadius: radii.m,
     borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
     position: 'relative',
   },
   removeBadge: {
     position: 'absolute',
-    top: -5,
-    right: -5,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    top: -6,
+    right: -6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    ...(Platform.OS === 'web' ? { cursor: 'pointer' } : {}),
-  } as any,
+  },
 });
