@@ -14,6 +14,7 @@ import {
   Modal,
   TextInput,
   Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
 import {
   useTheme,
@@ -27,7 +28,7 @@ import {
   FilterChip,
   PrimaryButton,
   Icon,
-  CheckerboardBackground,
+  resolveImageSource,
 } from '../../design-system/components';
 import { localDb, WallPost } from '../../data/db/database';
 
@@ -270,12 +271,11 @@ export const WallScreen: React.FC<WallScreenProps> = ({
               </View>
 
               {/* Sticker Vinyl Stage */}
-              <View style={[styles.stickerStage, { borderColor: theme.borderSubtle }]}>
-                <CheckerboardBackground cellSize={14} />
+              <View style={[styles.stickerStage, { borderColor: theme.borderSubtle, backgroundColor: isDark ? '#202422' : '#F2F3F0' }]}>
                 <Image
-                  source={{ uri: post.imageUri }}
+                  source={resolveImageSource(post.imageUri)}
                   style={styles.postImage}
-                  resizeMode="contain"
+                  resizeMode="cover"
                 />
                 <View
                   style={[
@@ -430,9 +430,9 @@ export const WallScreen: React.FC<WallScreenProps> = ({
                       </Text>
                     </View>
                     <Image
-                      source={{ uri: entry.imageUri }}
-                      style={{ width: 42, height: 42 }}
-                      resizeMode="contain"
+                      source={resolveImageSource(entry.imageUri)}
+                      style={{ width: 44, height: 44, borderRadius: 10 }}
+                      resizeMode="cover"
                     />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.authorName, { color: theme.press }]} numberOfLines={1}>
@@ -463,6 +463,10 @@ export const WallScreen: React.FC<WallScreenProps> = ({
         animationType="fade"
         onRequestClose={() => setCommentPost(null)}
       >
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
         <Pressable
           style={[styles.modalOverlay, { backgroundColor: theme.overlay }]}
           onPress={() => setCommentPost(null)}
@@ -537,6 +541,7 @@ export const WallScreen: React.FC<WallScreenProps> = ({
             </View>
           </Pressable>
         </Pressable>
+        </KeyboardAvoidingView>
       </Modal>
     </ScrollView>
   );
@@ -699,19 +704,16 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   stickerStage: {
-    height: 196,
-    borderRadius: radii.l,
+    height: 240,
+    borderRadius: radii.xl,
     borderWidth: 1,
     overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
     position: 'relative',
     marginBottom: spacing.s,
   },
   postImage: {
-    width: 148,
-    height: 148,
-    zIndex: 2,
+    width: '100%',
+    height: '100%',
   },
   stageTag: {
     position: 'absolute',

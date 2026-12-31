@@ -10,6 +10,7 @@ import {
   Pressable,
   TextInput,
   Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
 import {
   useTheme,
@@ -107,6 +108,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
       <Pressable
         style={[styles.overlay, { backgroundColor: theme.overlay }]}
         onPress={onClose}
@@ -264,6 +269,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </Text>
         </Pressable>
       </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
