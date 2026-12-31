@@ -1,15 +1,18 @@
 <div align="center">
 
+<img src="apps/mobile/assets/logo.jpg" width="96" height="96" alt="Peel Logo" style="border-radius: 22px;" />
+
 # Peel
 
 **Peel anything. Stick it anywhere.**
 
-Instant sticker creation with automatic categorisation, native sharing, and a sticker-native social layer.
+Instant sticker creation with automatic categorisation, tactile 3D design, native sharing, and a sticker-native social layer.
 
-*Repo and package name: `peelstick` · Product/display name: Peel*
+*Repo and package name: `peelstick` · Product / display name: Peel*
 
-[![Status](https://img.shields.io/badge/status-planning-blue)]()
-[![Platform](https://img.shields.io/badge/platform-iOS%20%7C%20Android-lightgrey)]()
+[![Status](https://img.shields.io/badge/status-active-00D97E)]()
+[![Platform](https://img.shields.io/badge/platform-iOS%20%7C%20Android%20%7C%20Web-FF2E97)]()
+[![API](https://img.shields.io/badge/api-Fastify%20%2B%20TypeScript-00B8FF)]()
 [![License](https://img.shields.io/badge/license-TBD-inactive)]()
 
 [Product Vision](docs/01-product-vision.md) · [Feature Spec](docs/03-feature-spec.md) · [System Design](docs/06-system-design.md) · [Build Guide](docs/16-build-guide.md)
@@ -20,118 +23,129 @@ Instant sticker creation with automatic categorisation, native sharing, and a st
 
 ## What this is
 
-Making a sticker today takes three apps and four minutes: screenshot, background
-remover, upload, watermark, save, switch apps, import. A sticker is a reaction,
-and a reaction has a shelf life of about fifteen seconds — any tool slower than
-that has already lost.
+Making a sticker today takes three apps and four minutes: screenshot, background remover, upload, watermark, save, switch apps, import. A sticker is a reaction, and a reaction has a shelf life of about fifteen seconds—any tool slower than that has already lost.
 
-Peel cuts that down to one tap. Point a camera or pick a photo, get a clean
-transparent-background sticker in under five seconds, and it's automatically
-filed the way Google Photos files faces and places — by subject, by vibe, by
-what you'd actually use it for. Send it to WhatsApp, Telegram, Instagram, or
-anywhere else with a native share sheet, or post the good ones to **the Wall**
-— a sticker-only social feed with weekly themed rankings, likes, comments, and
-full remix attribution.
+Peel cuts that down to one tap. Pick a photo, drop an image, or use the camera, get a die-cut sticker in seconds, and automatically organise it across **Subject**, **Vibe**, and **Intent**. Save packs for WhatsApp/Telegram export, or share your best stickers to **The Wall**—a sticker-only social feed with **Weekly Drops**, rankings, likes, collects, comments, and full remix attribution.
 
 Two products in one app:
 
 | | The Workshop | The Wall |
 |---|---|---|
-| **What** | Private creation and library | Public social feed |
-| **Requires an account** | No | Yes |
-| **Works offline** | Fully | No |
+| **What** | Private creation & Pinterest-style masonry library | Public sticker-only social feed |
+| **Requires an account** | No | Optional (demo maker sign-in supported) |
+| **Works offline** | Fully | Cached locally |
 | **Who it's for** | Everyone | Makers who want an audience |
 
-The Workshop is a complete product on its own. The Wall is what makes people
-come back.
+---
 
-## Why it's different
+## Key Features Built
 
-Nobody currently does fast creation *and* automatic organisation *and* a
-sticker-native social layer — each existing player only does one:
+### Mobile & Web Client (`apps/mobile`)
+- **Custom App Identity & Design System**
+  - Matrix obsidian dark palette (`#0A0F0D`, `#151E1A`) with neon emerald (`#00D97E`), hot magenta (`#FF2E97`), and electric cyan (`#00B8FF`) accents, plus full **System / Light / Dark** switching.
+  - **Duolingo-style 3D tactile buttons & chips** with solid bottom bevel lips and spring press animations.
+  - **Custom Peel app logo** (`apps/mobile/assets/logo.jpg`) and **6 bundled 3D glossy die-cut sticker assets** (`apps/mobile/assets/stickers/`) that render offline on Android, iOS, and Web.
+  - Animated **MatrixSweepLine**, pulsing **Streak (`7`) & live `XP` pills**, **PeelSpinner**, **ScanBeamOverlay**, **ShimmerCard**, floating frosted **Toast** notifications, and native **Ionicons** via `@expo/vector-icons`.
+- **The Workshop (`LibraryScreen`)**
+  - Responsive **Pinterest-style masonry grid** (2 columns phone, 3 tablet, 4 desktop).
+  - Instant search, sort (`Newest / Subject / Vibe`), live category counts, and vibe filter chips.
+  - **Sticker Packs Builder** (WhatsApp-ready, up to 30 stickers per pack) with preview carousel and pack management modal.
+  - Sticker detail modal with **Post to The Wall**, **Share / Save**, **Edit / Remix**, **Add to Pack**, and **Delete**.
+- **Interactive Cutout Studio (`CutoutScreen`)**
+  - **Magic Auto-Peel** with animated cyan **ScanBeamOverlay** and sensitivity presets (`18 / 36 / 54 / 70%`).
+  - **Real HTML5 Canvas** pixel flood-fill removal, Remove/Keep brush strokes, and `ImageData` Undo/Redo on **Web**.
+  - Interactive **Cut Shapes (`Squircle / Circle / Card`)**, **Vinyl Borders (`White / Die-Line / Shadow / None`)**, native `PanResponder` brush strokes, live caption pill overlay, and editable **3-axis smart tags** on **Android, iOS & Web**.
+- **Capture Sheet (`CaptureSheet`)**
+  - Web **drag-and-drop** zone, **Clipboard paste**, **Camera**, **Gallery file picker**, and instant bundled sample stickers.
+- **The Wall (`WallScreen`) & Profile (`ProfileModal`)**
+  - **Weekly Drop #38** hero banner with live countdown timer and **Rankings Leaderboard** modal.
+  - `Trending`, `New`, and `Drop #38` filters, maker tier badges (`Foil`, `Die-Cutter`, `Cutter`, `Peeler`), likes, collects, remixes with attribution, and keyboard-safe comments drawer.
+  - **Profile & Settings** modal with maker sign-in, library stats, appearance toggle, **JSON Backup Export**, and **Reset Showcase**.
 
-- **Sticker.ly** — big library, weak creation, watermarked
-- **Picsart / Canva** — powerful but heavy, slow, subscription-walled
-- **WhatsApp's built-in tool** — convenient but locked inside WhatsApp, no library
-- **Google Photos** — excellent auto-organisation, not built for stickers
-- **Instagram** — a real social graph, but stickers are a footnote
+### Backend API (`apps/api`)
+Fastify + TypeScript service with Helmet, CORS, rate limiting, and passing `node:test` integration tests:
 
-Peel's position is the intersection.
+| Endpoint | Description |
+|---|---|
+| `GET /health` | Service health status |
+| `GET /v1/taxonomy` | Single-source-of-truth 3-axis taxonomy (`subjects`, `vibes`, `intents`) |
+| `GET /v1/wall/posts` | Wall feed (`?filter=trending\|new\|drop`) |
+| `POST /v1/wall/posts` | Create a new Wall post (with optional Drop entry) |
+| `POST /v1/wall/posts/:id/like` | Like a post |
+| `POST /v1/wall/posts/:id/comments` | Add a comment |
+| `GET /v1/drops/current` | Active Weekly Drop metadata |
+| `GET /v1/drops/current/leaderboard` | Ranked Drop #38 leaderboard |
+| `POST /v1/reports` | Safety report intake |
 
-## Core principles
+---
 
-1. **Five seconds or it failed.** Camera to finished sticker, measured as a
-   hard p90 metric, treated as a bug when it regresses.
-2. **On-device by default.** Cut-out and categorisation run locally. Nothing
-   leaves the phone unless you post it.
-3. **No account required to create.** The Workshop needs no login, no upload,
-   no connectivity. Accounts exist only for the Wall.
-4. **Organisation is invisible.** No manual tagging. Open the library a week
-   later and it's already sorted.
-5. **Credit is structural.** Remix lineage is data, not a caption someone can
-   delete.
+## Core Principles
 
-## Status
+1. **Five seconds or it failed.** Fast capture-to-sticker workflow.
+2. **On-device by default.** Creation and library live locally until you choose to post.
+3. **No account required to create.** The Workshop works fully offline.
+4. **Organisation is invisible.** Automatic 3-axis categorisation (`Subject · Vibe · Intent`).
+5. **Credit is structural.** Remix lineage is stored and displayed.
 
-The repository skeleton and architectural foundations are initialized (Checkpoint 0 complete):
-- The complete product and engineering specification lives in [`docs/`](docs/00-README.md).
-- Architectural Decision Records are in [`docs/decisions/`](docs/decisions/).
-- Operational runbooks are in [`docs/runbooks/`](docs/runbooks/).
-- Monorepo packages (`@peelstick/taxonomy`, `@peelstick/shared-types`, `@peelstick/config`) and app scaffolds (`apps/api`, `apps/mobile`) are established.
-- The ML evaluation harness is ready in `ml/eval/run_eval.py`.
+---
 
-Next active milestone: **Phase 0 — Prove the Cut-out** (evaluating candidate on-device segmentation models against the 500-image frozen benchmark).
+## Repository Structure
 
-## Tech stack
+```text
+peelstick/
+├── apps/
+│   ├── mobile/     Expo React Native client (iOS, Android, Web) + assets
+│   └── api/        Fastify + TypeScript backend API & integration tests
+├── packages/       @peelstick/taxonomy, @peelstick/shared-types, @peelstick/config
+├── docs/           Product spec, ADRs, and operational runbooks
+├── ml/             Model evaluation harness (ml/eval/run_eval.py)
+├── infra/          Docker & Terraform configuration
+└── design/         Design references and exports
+```
+
+---
+
+## Tech Stack
 
 | Layer | Choice |
 |---|---|
-| Mobile | React Native (new architecture) + native modules for inference |
-| On-device ML | Core ML (iOS) / TFLite (Android) — segmentation, classification, embeddings |
-| Backend | Node.js + TypeScript (Fastify) |
-| Data | PostgreSQL 16, Redis, Cloudflare R2 + CDN |
-| Local storage | SQLite |
+| Mobile & Web | React Native / Expo 52 + TypeScript + `@expo/vector-icons` |
+| Backend | Node.js + TypeScript (Fastify 4) |
+| Data (planned / local) | PostgreSQL 16, Redis, Cloudflare R2 · Local persistence store |
+| Shared Packages | `@peelstick/taxonomy`, `@peelstick/shared-types`, `@peelstick/config` |
 
-Full rationale in [`docs/13-tech-stack-and-repo.md`](docs/13-tech-stack-and-repo.md).
+---
 
-## Repository structure
-
-```
-peelstick/
-├── docs/           product, design, and engineering specification (start here)
-│   ├── decisions/  architectural decision records (ADRs)
-│   └── runbooks/   operational runbooks (incident, model rollout, moderation)
-├── apps/
-│   ├── mobile/     React Native client + native ML modules
-│   └── api/        backend services (Fastify + TypeScript)
-├── packages/       shared types, taxonomy (single source of truth), config
-├── ml/             model training, conversion, and the frozen evaluation set
-├── infra/          terraform, docker
-└── design/         design assets and references
-```
-
-## Getting started
+## Getting Started
 
 ```bash
-# Install dependencies across all workspaces
+# Install dependencies across workspaces
 npm install
 
-# Build shared packages
+# Build shared packages & API
 npm run build
 
-# Start local infrastructure (Postgres, Redis, MinIO)
-cd infra/docker && docker compose up -d
+# Run API integration tests
+npm test --workspace=@peelstick/api
 
-# Start backend API in dev mode
+# Typecheck the mobile/web client
+npx tsc --noEmit -p apps/mobile/tsconfig.json
+
+# Start the Expo client (scan QR in Expo Go for Android/iOS)
+npm run start --workspace=apps/mobile
+
+# Or run in the browser
+npm run web --workspace=apps/mobile
+
+# Start backend API in dev mode (http://localhost:4000)
 npm run dev:api
-
-# Run ML model evaluation benchmark
-python ml/eval/run_eval.py
 ```
+
+---
 
 ## License
 
-TBD — added before the first public release.
+TBD — to be added before public release.
 
 ## Author
 
